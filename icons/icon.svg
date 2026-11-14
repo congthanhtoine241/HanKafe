@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2a1810" />
+      <stop offset="100%" stop-color="#190e09" />
+    </linearGradient>
+    <linearGradient id="cupGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FAF6F0" />
+      <stop offset="100%" stop-color="#EADBCE" />
+    </linearGradient>
+  </defs>
+  <!-- Background with rounded corners -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <!-- Inner subtle border -->
+  <rect x="8" y="8" width="496" height="496" rx="104" fill="none" stroke="#b85c38" stroke-width="4" stroke-opacity="0.3" />
+  
+  <!-- Steam waves -->
+  <path d="M 200 155 Q 215 125 200 95 Q 185 65 200 35" fill="none" stroke="#FAF6F0" stroke-width="12" stroke-linecap="round" stroke-opacity="0.75" />
+  <path d="M 256 145 Q 271 115 256 85 Q 241 55 256 25" fill="none" stroke="#FAF6F0" stroke-width="14" stroke-linecap="round" stroke-opacity="0.9" />
+  <path d="M 312 155 Q 327 125 312 95 Q 297 65 312 35" fill="none" stroke="#FAF6F0" stroke-width="12" stroke-linecap="round" stroke-opacity="0.75" />
+
+  <!-- Cup body -->
+  <path d="M 120 180 L 150 370 C 158 420 200 450 256 450 C 312 450 354 420 362 370 L 392 180 Z" fill="url(#cupGrad)" />
+  
+  <!-- Cup handle -->
+  <path d="M 370 215 C 435 215 450 260 450 295 C 450 340 420 365 365 365" fill="none" stroke="url(#cupGrad)" stroke-width="32" stroke-linecap="round" />
+
+  <!-- Saucer / Plate -->
+  <ellipse cx="256" cy="465" rx="180" ry="16" fill="#FAF6F0" fill-opacity="0.85" />
+  
+  <!-- Coffee heart / art detail -->
+  <path d="M 256 280 C 256 265 240 250 225 250 C 205 250 195 268 195 285 C 195 315 256 350 256 350 C 256 350 317 315 317 285 C 317 268 307 250 287 250 C 272 250 256 265 256 280 Z" fill="#b85c38" />
+</svg>

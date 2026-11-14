@@ -135,6 +135,7 @@ class RevenueHistory {
                 tongThu: 0,
                 tongThuTienMat: 0,
                 tongThuChuyenKhoan: 0,
+                tongNo: 0,
                 tongLy: 0,
                 tongChi: 0,
                 chotCaCount: 0
@@ -143,8 +144,9 @@ class RevenueHistory {
 
         let record = this.data.dailyRecords[todayStr];
         record.tongThu += (reportData.tongThu || 0);
-        record.tongThuTienMat += (reportData.tongThuTienMat || 0);
-        record.tongThuChuyenKhoan += (reportData.tongThuChuyenKhoan || 0);
+        record.tongThuTienMat += (reportData.tongTienMat || reportData.tongThuTienMat || 0);
+        record.tongThuChuyenKhoan += (reportData.tongChuyenKhoan || reportData.tongThuChuyenKhoan || 0);
+        record.tongNo = (record.tongNo || 0) + (reportData.tongNo || 0);
         record.tongLy += (reportData.tongLy || 0);
         record.tongChi += (reportData.tongChi || 0);
         record.chotCaCount += 1;
@@ -211,10 +213,11 @@ let currentCategory = 'Cà phê';
 const menuGrid = document.getElementById('menu-grid');
 const categoriesContainer = document.querySelector('.menu-categories');
 const cartCount = document.getElementById('cart-count');
-const floatingCartCount = document.getElementById('floating-cart-count');
 const cartItemsContainer = document.getElementById('cart-items');
 const cartTotalEl = document.getElementById('cart-total');
 const cartDrawer = document.getElementById('cart-drawer');
+const cartOverlay = document.getElementById('cart-overlay');
+const miniCartBar = document.getElementById('mini-cart-bar');
 const discountInput = document.getElementById('discount-input');
 
 // TÍNH TOÁN KHO ẢO
@@ -238,6 +241,26 @@ function calcMaxCups(recipeObj) {
     return minCups === Infinity ? 0 : minCups;
 }
 
+// Map category name -> CSS class suffix
+const CAT_CLASS_MAP = {
+    'Cà phê':   'cf',
+    'Cacao':    'cacao',
+    'Matcha':   'matcha',
+    'Khoai môn':'khoaimon',
+    'Trà sữa':  'trasua',
+    'Tea':      'tea',
+};
+
+// Map category name -> price label icons
+const CAT_ICON_MAP = {
+    'Cà phê':   '☕',
+    'Cacao':    '🍫',
+    'Matcha':   '🍵',
+    'Khoai môn':'🍠',
+    'Trà sữa':  '🧋',
+    'Tea':      '🍹',
+};
+
 // RENDER MENU
 function renderCategories() {
     const cats = [...new Set(currentMenu.map(m => m.category))];
@@ -245,7 +268,8 @@ function renderCategories() {
     cats.forEach(cat => {
         const btn = document.createElement('button');
         btn.className = `cat-btn ${cat === currentCategory ? 'active' : ''}`;
-        btn.textContent = cat;
+        const icon = CAT_ICON_MAP[cat] || '';
+        btn.textContent = icon ? `${icon} ${cat}` : cat;
         btn.onclick = () => {
             document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
@@ -259,6 +283,7 @@ function renderCategories() {
 function renderMenu() {
     menuGrid.innerHTML = '';
     const items = currentMenu.filter(m => m.category === currentCategory);
+    const catClass = CAT_CLASS_MAP[currentCategory] || '';
 
     items.forEach(item => {
         let maxM = 0;
@@ -271,17 +296,29 @@ function renderMenu() {
         }
 
         let totalAvail = maxM + maxL;
-        const outOfStock = totalAvail <= 0;
+        const isDisabled = !!item.disabled;
+        const outOfStock = totalAvail <= 0 || isDisabled;
+
+        // Build price label: "M: 15k · L: 20k"
+        const priceLabel = [
+            item.price.M ? `M: ${(item.price.M/1000).toFixed(0)}k` : '',
+            item.price.L ? `L: ${(item.price.L/1000).toFixed(0)}k` : '',
+        ].filter(Boolean).join(' · ');
+
+        const stockHtml = isDisabled
+            ? `<span class="badge-disabled">Tạm ngưng</span>`
+            : `Còn: ${totalAvail} ly`;
 
         const el = document.createElement('div');
-        el.className = `menu-item ${outOfStock ? 'out-of-stock' : ''}`;
+        el.className = `menu-item ${catClass ? 'cat-' + catClass : ''} ${outOfStock ? 'out-of-stock' : ''} ${isDisabled ? 'item-disabled' : ''}`;
         el.innerHTML = `
-            <div class="item-icon">${item.icon}</div>
+            <div class="item-icon-bubble">${item.icon}</div>
             <div class="item-name">${item.name}</div>
-            <div class="item-stock">Còn: ${totalAvail} ly</div>
+            <div class="item-price-pill">${priceLabel}</div>
+            <div class="item-stock">${stockHtml}</div>
             <div class="item-actions">
-                ${item.price.M ? `<button class="btn-size" ${maxM <= 0 ? 'disabled' : ''} onclick="handleMenuClick('${item.id}', 'M')">M</button>` : ''}
-                ${item.price.L ? `<button class="btn-size" ${maxL <= 0 ? 'disabled' : ''} onclick="handleMenuClick('${item.id}', 'L')">L</button>` : ''}
+                ${item.price.M ? `<button class="btn-size" ${maxM <= 0 || isDisabled ? 'disabled' : ''} onclick="handleMenuClick('${item.id}', 'M', event)">M</button>` : ''}
+                ${item.price.L ? `<button class="btn-size" ${maxL <= 0 || isDisabled ? 'disabled' : ''} onclick="handleMenuClick('${item.id}', 'L', event)">L</button>` : ''}
             </div>
         `;
         menuGrid.appendChild(el);
@@ -291,12 +328,12 @@ function renderMenu() {
 // XỬ LÝ CLICK MÓN
 let tempSelectedItem = null;
 
-window.handleMenuClick = function (itemId, size) {
+window.handleMenuClick = function (itemId, size, event) {
     const item = currentMenu.find(m => m.id === itemId);
-
-    tempSelectedItem = { item, size };
+    const sourceEl = event ? (event.currentTarget || event.target) : null;
+    tempSelectedItem = { item, size, sourceEl };
     openAddonModal(item, size);
-}
+};
 
 // MODAL & ADDONS
 const addonModal = document.getElementById('addon-modal');
@@ -315,6 +352,13 @@ function openAddonModal(item, size) {
     toppingCheckboxes.innerHTML = '';
     milkGroup.classList.add('hidden');
     matchaGroup.classList.add('hidden');
+
+    // Reset ghi chú món
+    const noteInput = document.getElementById('modal-item-note');
+    if (noteInput) {
+        noteInput.value = '';
+    }
+    document.querySelectorAll('.quick-note-btn').forEach(btn => btn.classList.remove('active'));
 
     if (item.hasAddonSua) {
         milkGroup.classList.remove('hidden');
@@ -358,6 +402,46 @@ function openAddonModal(item, size) {
 
 closeBtn.onclick = () => addonModal.classList.remove('active');
 
+// QUICK NOTE TOGGLE FOR MODAL
+window.toggleQuickNote = function (btn) {
+    const tag = btn.dataset.note;
+    const noteInput = document.getElementById('modal-item-note');
+    if (!noteInput) return;
+
+    btn.classList.toggle('active');
+
+    let currentParts = noteInput.value
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+    const isNowActive = btn.classList.contains('active');
+    if (isNowActive) {
+        if (!currentParts.some(p => p.toLowerCase() === tag.toLowerCase())) {
+            currentParts.push(tag);
+        }
+    } else {
+        currentParts = currentParts.filter(p => p.toLowerCase() !== tag.toLowerCase());
+    }
+
+    noteInput.value = currentParts.join(', ');
+};
+
+const modalNoteInput = document.getElementById('modal-item-note');
+if (modalNoteInput) {
+    modalNoteInput.addEventListener('input', function () {
+        const val = this.value.toLowerCase();
+        document.querySelectorAll('.quick-note-btn').forEach(btn => {
+            const tag = btn.dataset.note.toLowerCase();
+            if (val.includes(tag)) {
+                btn.classList.add('active');
+            } else {
+                btn.classList.remove('active');
+            }
+        });
+    });
+}
+
 document.getElementById('add-to-cart-modal-btn').onclick = () => {
     if (!tempSelectedItem) return;
 
@@ -385,9 +469,62 @@ document.getElementById('add-to-cart-modal-btn').onclick = () => {
         toppings: toppings
     };
 
-    addToCart(tempSelectedItem.item, tempSelectedItem.size, addonsData);
+    const noteInput = document.getElementById('modal-item-note');
+    const itemNote = noteInput ? noteInput.value.trim() : '';
+
+    addToCart(tempSelectedItem.item, tempSelectedItem.size, addonsData, tempSelectedItem.sourceEl, itemNote);
     addonModal.classList.remove('active');
 };
+
+// FLY-TO-CART & BUMP MICRO-INTERACTIONS
+function triggerFlyToCart(sourceEl, iconText) {
+    try {
+        const rect = sourceEl.getBoundingClientRect();
+        const cartEl = document.getElementById('mini-cart-bar');
+        const cartRect = (cartEl && !cartEl.classList.contains('hidden')) 
+            ? cartEl.getBoundingClientRect() 
+            : { left: window.innerWidth / 2, top: window.innerHeight - 70 };
+
+        const flyer = document.createElement('div');
+        flyer.className = 'fly-particle';
+        flyer.textContent = iconText || '☕';
+        const startX = rect.left + rect.width / 2 - 17;
+        const startY = rect.top + rect.height / 2 - 17;
+        flyer.style.left = `${startX}px`;
+        flyer.style.top = `${startY}px`;
+        document.body.appendChild(flyer);
+
+        void flyer.offsetWidth; // Force layout
+
+        const targetX = cartRect.left + 24 - startX;
+        const targetY = cartRect.top + 16 - startY;
+
+        flyer.style.transform = `translate(${targetX}px, ${targetY}px) scale(0.35)`;
+        flyer.style.opacity = '0.3';
+
+        setTimeout(() => {
+            flyer.remove();
+            bumpMiniCart();
+        }, 480);
+    } catch (e) {
+        bumpMiniCart();
+    }
+}
+
+function bumpMiniCart() {
+    const miniCart = document.getElementById('mini-cart-bar');
+    const badge = document.getElementById('mini-cart-count');
+    if (miniCart) {
+        miniCart.classList.remove('bump');
+        void miniCart.offsetWidth;
+        miniCart.classList.add('bump');
+    }
+    if (badge) {
+        badge.classList.remove('pop-anim');
+        void badge.offsetWidth;
+        badge.classList.add('pop-anim');
+    }
+}
 
 // GIỎ HÀNG LOGIC
 function calculateRealRecipe(item, size, addonsData) {
@@ -416,7 +553,7 @@ function calculateRealRecipe(item, size, addonsData) {
     return recipe;
 }
 
-function addToCart(item, size, addonsData) {
+function addToCart(item, size, addonsData, sourceEl, itemNote = '') {
     const realRecipe = calculateRealRecipe(item, size, addonsData);
 
     let max = calcMaxCups(realRecipe);
@@ -436,7 +573,8 @@ function addToCart(item, size, addonsData) {
         });
     }
 
-    const key = `${item.id}_${size}_${JSON.stringify(addonsData)}`;
+    const trimmedNote = (itemNote || '').trim();
+    const key = `${item.id}_${size}_${JSON.stringify(addonsData)}_${trimmedNote}`;
 
     const existingIndex = gioHang.findIndex(x => x.key === key);
     if (existingIndex > -1) {
@@ -451,13 +589,18 @@ function addToCart(item, size, addonsData) {
             qty: 1,
             recipe: realRecipe,
             addonText: addonText.join(', '),
-            note: ''
+            note: trimmedNote
         });
     }
 
     updateVirtualStock();
     renderCart();
-    showToast();
+    showToast(`Đã thêm ${item.name} (Size ${size})`);
+    if (sourceEl) {
+        triggerFlyToCart(sourceEl, item.icon || '☕');
+    } else {
+        bumpMiniCart();
+    }
 }
 
 function updateVirtualStock() {
@@ -476,8 +619,11 @@ function updateVirtualStock() {
 }
 
 window.updateNote = function (index, value) {
-    gioHang[index].note = value;
-}
+    if (gioHang[index]) {
+        gioHang[index].note = value;
+        gioHang[index].key = `${gioHang[index].item.id}_${gioHang[index].size}_${JSON.stringify(gioHang[index].addonsData)}_${(value || '').trim()}`;
+    }
+};
 
 window.changeQty = function (index, delta) {
     let newQty = gioHang[index].qty + delta;
@@ -497,11 +643,21 @@ window.changeQty = function (index, delta) {
     renderCart();
 }
 
-window.removeItem = function (index) {
-    gioHang.splice(index, 1);
-    updateVirtualStock();
-    renderCart();
-}
+window.removeItem = function (index, btnEl) {
+    const itemEl = btnEl ? btnEl.closest('.cart-item') : null;
+    if (itemEl) {
+        itemEl.classList.add('removing');
+        setTimeout(() => {
+            gioHang.splice(index, 1);
+            updateVirtualStock();
+            renderCart();
+        }, 200);
+    } else {
+        gioHang.splice(index, 1);
+        updateVirtualStock();
+        renderCart();
+    }
+};
 
 function renderCart() {
     cartItemsContainer.innerHTML = '';
@@ -526,15 +682,15 @@ function renderCart() {
             </div>
             ${cItem.addonText ? `<div class="cart-item-addons">+ ${cItem.addonText}</div>` : ''}
             <div class="cart-item-note-container">
-                <input type="text" class="cart-item-note" placeholder="Ghi chú (ít đá, nhiều ngọt...)" value="${cItem.note || ''}" onchange="updateNote(${index}, this.value)">
+                <input type="text" class="cart-item-note" placeholder="Ghi chú (ít đá, nhiều ngọt...)" value="${cItem.note || ''}" oninput="updateNote(${index}, this.value)" onchange="updateNote(${index}, this.value)">
             </div>
             <div class="cart-item-controls">
                 <div class="qty-control">
                     <button class="qty-btn" onclick="changeQty(${index}, -1)">-</button>
-                    <span style="font-size:1.2rem; font-weight:bold; min-width: 20px; text-align:center;">${cItem.qty}</span>
+                    <span style="font-size:1.15rem; font-weight:bold; min-width: 22px; text-align:center;">${cItem.qty}</span>
                     <button class="qty-btn" onclick="changeQty(${index}, 1)">+</button>
                 </div>
-                <button class="delete-btn" onclick="removeItem(${index})"><i class="fas fa-trash"></i></button>
+                <button class="delete-btn" onclick="removeItem(${index}, this)"><i class="fas fa-trash"></i></button>
             </div>
             <button class="accordion-btn" onclick="toggleAccordion(this)">
                 Công thức (1 ly) <i class="fas fa-chevron-down"></i>
@@ -564,9 +720,22 @@ function renderCart() {
 
     cartTotalEl.textContent = `${finalTotal.toLocaleString('vi-VN')}đ`;
     cartCount.textContent = totalQty;
-    floatingCartCount.textContent = totalQty;
 
+    // Update mini cart bar
+    const miniCartCount = document.getElementById('mini-cart-count');
+    const miniCartPreview = document.getElementById('mini-cart-preview');
+    const miniCartTotal = document.getElementById('mini-cart-total');
 
+    if (totalQty > 0) {
+        miniCartBar.classList.remove('hidden');
+        miniCartCount.textContent = totalQty;
+        miniCartTotal.textContent = `${finalTotal.toLocaleString('vi-VN')}đ`;
+        // Build preview: first 2 item names
+        const previewNames = gioHang.slice(0, 2).map(i => i.item.name).join(', ');
+        miniCartPreview.textContent = previewNames + (gioHang.length > 2 ? '...' : '');
+    } else {
+        miniCartBar.classList.add('hidden');
+    }
 }
 
 window.toggleAccordion = function (btn) {
@@ -583,15 +752,49 @@ window.toggleAccordion = function (btn) {
 document.getElementById('apply-discount-btn').onclick = renderCart;
 discountInput.addEventListener('input', renderCart);
 
-// CART UI TOGGLE
-const cartToggleBtn = document.getElementById('cart-toggle-btn');
+// CART UI TOGGLE — Bottom Sheet / Side Drawer
+const cartToggleBtn = document.getElementById('mini-cart-bar');
 const closeCartBtn = document.getElementById('close-cart-btn');
 
-cartToggleBtn.onclick = () => cartDrawer.classList.add('open');
-closeCartBtn.onclick = () => cartDrawer.classList.remove('open');
+function openCart() {
+    cartDrawer.classList.add('open');
+    cartOverlay.classList.add('open');
+    document.body.style.overflow = 'hidden';
+}
+
+function closeCart() {
+    cartDrawer.classList.remove('open');
+    cartOverlay.classList.remove('open');
+    document.body.style.overflow = '';
+}
+
+cartToggleBtn.onclick = openCart;
+closeCartBtn.onclick = closeCart;
+cartOverlay.onclick = closeCart;
 
 // THANH TOÁN
 function handleCheckout() {
+    if (gioHang.length === 0) return alert('Giỏ hàng trống!');
+
+    let finalTotal = parseInt(cartTotalEl.textContent.replace(/[^0-9]/g, ''));
+    const totalEl = document.getElementById('payment-modal-total');
+    if (totalEl) totalEl.textContent = `${finalTotal.toLocaleString('vi-VN')}đ`;
+
+    const modal = document.getElementById('payment-modal');
+    if (modal) {
+        modal.classList.add('active');
+    } else {
+        confirmPayment('Tiền mặt');
+    }
+}
+
+window.closePaymentModal = function () {
+    const modal = document.getElementById('payment-modal');
+    if (modal) modal.classList.remove('active');
+};
+
+window.confirmPayment = function (paymentMethod = 'Tiền mặt') {
+    closePaymentModal();
     if (gioHang.length === 0) return alert('Giỏ hàng trống!');
 
     khoHienTai = JSON.parse(JSON.stringify(khoAo));
@@ -604,6 +807,18 @@ function handleCheckout() {
 
     report.tongThu += finalTotal;
     report.tongLy += totalLy;
+
+    if (!report.tongTienMat) report.tongTienMat = 0;
+    if (!report.tongChuyenKhoan) report.tongChuyenKhoan = 0;
+    if (!report.tongNo) report.tongNo = 0;
+
+    if (paymentMethod === 'Chuyển khoản') {
+        report.tongChuyenKhoan += finalTotal;
+    } else if (paymentMethod === 'Nợ') {
+        report.tongNo += finalTotal;
+    } else {
+        report.tongTienMat += finalTotal;
+    }
 
     if (!report.chiTietBan) report.chiTietBan = {};
     gioHang.forEach(item => {
@@ -624,6 +839,7 @@ function handleCheckout() {
         id: Date.now(),
         time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
         total: finalTotal,
+        paymentMethod: paymentMethod,
         items: gioHang.map(i => ({ ...i }))
     };
     if (!report.orders) report.orders = [];
@@ -632,25 +848,38 @@ function handleCheckout() {
 
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
 
-    alert('Thanh toán thành công!');
+    // Đồng bộ Supabase Cloud
+    if (typeof syncOrderToCloud === 'function') {
+        syncOrderToCloud(orderObj);
+    }
+    if (typeof syncInventoryToCloud === 'function') {
+        syncInventoryToCloud(khoHienTai);
+    }
+
+    showToast(`Đã thanh toán (${paymentMethod})!`);
 
     // Reset
     gioHang = [];
     discountInput.value = '';
-    cartDrawer.classList.remove('open');
+    closeCart();
     updateVirtualStock();
     renderCart();
     renderInventory();
-}
+};
 
 document.getElementById('checkout-btn').onclick = () => handleCheckout();
 
-function showToast() {
+function showToast(msg = 'Đã thêm vào giỏ hàng') {
     const toast = document.getElementById('toast');
+    if (!toast) return;
+    toast.innerHTML = `<span style="color:#4ade80;font-size:1rem;font-weight:bold;">✓</span> <span>${msg}</span>`;
+    toast.classList.remove('show');
+    void toast.offsetWidth; // Force layout
     toast.classList.add('show');
-    setTimeout(() => {
+    clearTimeout(window._toastTimer);
+    window._toastTimer = setTimeout(() => {
         toast.classList.remove('show');
-    }, 2000);
+    }, 1800);
 }
 
 // TABS & INVENTORY LOGIC
@@ -660,13 +889,47 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
         document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
 
         btn.classList.add('active');
-        document.getElementById(btn.dataset.target).classList.add('active');
+        const targetTab = document.getElementById(btn.dataset.target);
+        if (targetTab) {
+            targetTab.classList.add('active');
+        }
 
-        if (btn.dataset.target === 'tab-inventory' || btn.dataset.target === 'tab-reports') {
+        if (btn.dataset.target === 'tab-inventory' || btn.dataset.target === 'tab-reports' || btn.dataset.target === 'tab-orders') {
             renderInventory();
+        }
+        if (btn.dataset.target === 'tab-settings') {
+            renderMenuManageCatFilter();
+            renderMenuManagerList();
         }
     });
 });
+
+// EXPORT POS DATA
+window.exportPOSData = function() {
+    try {
+        const data = {
+            KHO: JSON.parse(localStorage.getItem('POS_KHO')) || {},
+            BAOCAO: JSON.parse(localStorage.getItem('POS_BAOCAO')) || {},
+            MENU: JSON.parse(localStorage.getItem('POS_MENU')) || [],
+            HISTORY: JSON.parse(localStorage.getItem('POS_REVENUE_HISTORY')) || {},
+            exportTime: new Date().toLocaleString('vi-VN')
+        };
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const now = new Date();
+        const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+        a.download = `HanKafe_Backup_${dateStr}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        alert('Đã xuất file sao lưu dữ liệu thành công!');
+    } catch (e) {
+        alert('Lỗi xuất dữ liệu: ' + e.message);
+    }
+};
 
 function renderInventory() {
     const report = JSON.parse(localStorage.getItem('POS_BAOCAO'));
@@ -675,6 +938,29 @@ function renderInventory() {
     document.getElementById('total-revenue').textContent = `${report.tongThu.toLocaleString('vi-VN')}đ`;
     document.getElementById('total-expense').textContent = `${(report.tongChi || 0).toLocaleString('vi-VN')}đ`;
     document.getElementById('total-cups').textContent = report.tongLy;
+
+    // Chi tiết phương thức thanh toán
+    let cashTotal = report.tongTienMat || 0;
+    let transferTotal = report.tongChuyenKhoan || 0;
+    let debtTotal = report.tongNo || 0;
+
+    // Fallback tính từ các đơn hàng nếu thuộc tính chưa có
+    if (cashTotal === 0 && transferTotal === 0 && debtTotal === 0 && report.orders) {
+        report.orders.forEach(o => {
+            if (!o.isExpense) {
+                if (o.paymentMethod === 'Chuyển khoản') transferTotal += o.total;
+                else if (o.paymentMethod === 'Nợ') debtTotal += o.total;
+                else cashTotal += o.total;
+            }
+        });
+    }
+
+    const cashEl = document.getElementById('total-cash');
+    if (cashEl) cashEl.textContent = `${cashTotal.toLocaleString('vi-VN')}đ`;
+    const transferEl = document.getElementById('total-transfer');
+    if (transferEl) transferEl.textContent = `${transferTotal.toLocaleString('vi-VN')}đ`;
+    const debtEl = document.getElementById('total-debt');
+    if (debtEl) debtEl.textContent = `${debtTotal.toLocaleString('vi-VN')}đ`;
 
     // Cập nhật Báo Cáo Tháng 
     const monthStats = revenueHistory.getMonthlyTotal(report);
@@ -701,8 +987,8 @@ function renderInventory() {
                         <div style="font-weight: bold; margin-bottom: 5px; color: var(--text-main);">Ngày ${date}</div>
                         <div style="display: flex; justify-content: space-between; width: 100%; font-size: 0.9rem; flex-wrap: wrap; gap: 5px;">
                             <span>Tổng: <span style="font-weight: bold;">${(rec.tongThu - (rec.tongChi || 0)).toLocaleString('vi-VN')}đ</span></span>
-                            <span>Thu: <span style="color: var(--primary-color);">${rec.tongThu.toLocaleString('vi-VN')}đ</span></span>
-                            <span>Chi: <span style="color: #dc3545;">${(rec.tongChi || 0).toLocaleString('vi-VN')}đ</span></span>
+                            <span>Thu: <span style="color: var(--primary);">${rec.tongThu.toLocaleString('vi-VN')}đ</span></span>
+                            <span>Chi: <span style="color: var(--danger);">${(rec.tongChi || 0).toLocaleString('vi-VN')}đ</span></span>
                             <span>Bán: <span>${rec.tongLy} ly</span></span>
                         </div>
                     </div>
@@ -722,7 +1008,7 @@ function renderInventory() {
                 detailList.innerHTML += `
                     <div class="inv-row" style="justify-content: space-between;">
                         <div class="inv-name" style="flex: 1; margin-right: 15px; font-weight: 500;">${key}</div>
-                        <div style="font-weight: bold; color: var(--primary-color);">${chiTiet[key]} ly</div>
+                        <div style="font-weight: bold; color: var(--primary);">${chiTiet[key]} ly</div>
                     </div>
                 `;
             }
@@ -749,6 +1035,11 @@ function renderInventory() {
                         </div>
                     `;
                 } else {
+                    const method = order.paymentMethod || 'Tiền mặt';
+                    let methodClass = 'pay-cash';
+                    if (method === 'Chuyển khoản') methodClass = 'pay-transfer';
+                    else if (method === 'Nợ') methodClass = 'pay-debt';
+
                     const itemSummary = order.items.map(i => {
                         let s = `${i.qty}x ${i.item.name}`;
                         if (i.note && i.note.trim() !== '') s += ` (Ghi chú: ${i.note.trim()})`;
@@ -758,7 +1049,10 @@ function renderInventory() {
                     recentOrdersList.innerHTML += `
                         <div class="order-history-item">
                             <div class="order-info">
-                                <span class="order-time"><i class="far fa-clock"></i> ${order.time}</span>
+                                <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
+                                    <span class="order-time"><i class="far fa-clock"></i> ${order.time}</span>
+                                    <span class="pay-method-badge ${methodClass}">${method}</span>
+                                </div>
                                 <span style="font-size: 0.9rem;">${itemSummary}</span>
                                 <span class="order-total">${order.total.toLocaleString('vi-VN')}đ</span>
                             </div>
@@ -773,18 +1067,84 @@ function renderInventory() {
     const list = document.getElementById('inventory-list');
     list.innerHTML = '';
 
+    // Find default max stock for % calculation
+    const defaultStockMap = {};
+    KHO_MAC_DINH.forEach(d => { defaultStockMap[d.id] = d.stock; });
+
+    // Collect low-stock items
+    const lowStockItems = [];
+
     for (let key in khoHienTai) {
         const item = khoHienTai[key];
+        const defaultMax = defaultStockMap[key] || item.stock || 1;
+        const pct = Math.min(100, Math.round((item.stock / defaultMax) * 100));
+
+        let levelClass = 'level-ok';
+        if (pct <= 20) levelClass = 'level-danger';
+        else if (pct <= 50) levelClass = 'level-warn';
+
+        if (pct <= 20 && item.stock > 0) {
+            lowStockItems.push(`${item.name} (${pct}%)`);
+        }
+
         list.innerHTML += `
-            <div class="inv-row">
-                <div class="inv-name">${item.name}</div>
-                <div class="inv-input-group">
-                    <input type="number" class="inv-input" id="inv_${key}" value="${item.stock}">
-                    <span>${item.unit}</span>
+            <div class="inv-stock-row">
+                <div class="inv-stock-header">
+                    <span class="inv-stock-name">${item.name}</span>
+                    <span class="inv-stock-value ${levelClass}">
+                        <input type="number" class="inv-input" id="inv_${key}" value="${item.stock}"
+                            style="width:70px;text-align:right;border:1px solid var(--border-color);border-radius:4px;padding:2px 4px;font-size:0.85rem;"
+                        > ${item.unit}
+                    </span>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill ${levelClass}" style="width:${pct}%"></div>
                 </div>
             </div>
         `;
     }
+
+    // Show or hide low stock alert
+    const alertEl = document.getElementById('low-stock-alert');
+    const alertNamesEl = document.getElementById('low-stock-names');
+    if (alertEl && lowStockItems.length > 0) {
+        alertEl.classList.remove('hidden');
+        alertNamesEl.textContent = lowStockItems.join(', ');
+    } else if (alertEl) {
+        alertEl.classList.add('hidden');
+    }
+
+    // Render top items chart in report tab
+    renderTopItemsChart(report.chiTietBan || {});
+}
+
+function renderTopItemsChart(chiTiet) {
+    const chartEl = document.getElementById('top-items-chart');
+    if (!chartEl) return;
+
+    const entries = Object.entries(chiTiet).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    if (entries.length === 0) {
+        chartEl.innerHTML = '<div style="color:var(--text-muted);font-size:0.9rem;padding:4px 0;">Chưa có dữ liệu bán hàng.</div>';
+        return;
+    }
+
+    const maxVal = entries[0][1];
+    chartEl.innerHTML = entries.map(([name, count]) => {
+        const pct = Math.round((count / maxVal) * 100);
+        // Shorten name: trim " - Size X" and addon text
+        const shortName = name.replace(/ - Size [ML].*$/, '').replace(/ \(.*\)$/, '');
+        return `
+            <div class="chart-row">
+                <div class="chart-label">
+                    <span class="chart-label-name">${shortName}</span>
+                    <span class="chart-label-count">${count} ly</span>
+                </div>
+                <div class="chart-bar-track">
+                    <div class="chart-bar-fill" style="width:${pct}%"></div>
+                </div>
+            </div>
+        `;
+    }).join('');
 }
 
 document.getElementById('add-expense-btn').onclick = () => {
@@ -794,8 +1154,22 @@ document.getElementById('add-expense-btn').onclick = () => {
     const desc = descInput.value.trim();
     const amount = parseInt(amountInput.value);
 
-    if (!desc || isNaN(amount) || amount <= 0) {
-        alert('Vui lòng nhập nội dung và số tiền hợp lệ!');
+    let hasError = false;
+    if (!desc) {
+        descInput.classList.remove('input-shake');
+        void descInput.offsetWidth;
+        descInput.classList.add('input-shake');
+        hasError = true;
+    }
+    if (isNaN(amount) || amount <= 0) {
+        amountInput.classList.remove('input-shake');
+        void amountInput.offsetWidth;
+        amountInput.classList.add('input-shake');
+        hasError = true;
+    }
+
+    if (hasError) {
+        showToast('Vui lòng nhập nội dung và số tiền hợp lệ!');
         return;
     }
 
@@ -820,6 +1194,11 @@ document.getElementById('add-expense-btn').onclick = () => {
 
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
 
+    // Đồng bộ chi tiền lên Cloud
+    if (typeof syncExpenseToCloud === 'function') {
+        syncExpenseToCloud(orderObj);
+    }
+
     descInput.value = '';
     amountInput.value = '';
 
@@ -835,6 +1214,12 @@ document.getElementById('save-inventory-btn').onclick = () => {
         }
     }
     localStorage.setItem('POS_KHO', JSON.stringify(khoHienTai));
+    
+    // Đồng bộ tồn kho lên Cloud
+    if (typeof syncInventoryToCloud === 'function') {
+        syncInventoryToCloud(khoHienTai);
+    }
+
     updateVirtualStock(); // Cập nhật lại kho ảo và nút menu
     alert('Đã lưu tồn kho!');
 }
@@ -858,7 +1243,16 @@ document.getElementById('close-shift-btn').onclick = () => {
         const report = JSON.parse(localStorage.getItem('POS_BAOCAO'));
         revenueHistory.addShiftData(report); // Lưu vào struct lịch sử hằng ngày
 
-        localStorage.setItem('POS_BAOCAO', JSON.stringify({ tongThu: 0, tongThuTienMat: 0, tongThuChuyenKhoan: 0, tongLy: 0, tongChi: 0, chiTietBan: {}, orders: [] }));
+        localStorage.setItem('POS_BAOCAO', JSON.stringify({
+            tongThu: 0,
+            tongTienMat: 0,
+            tongChuyenKhoan: 0,
+            tongNo: 0,
+            tongLy: 0,
+            tongChi: 0,
+            chiTietBan: {},
+            orders: []
+        }));
         renderInventory();
         alert('Chốt ca thành công! Doanh thu đã được lưu vào Báo Cáo Tháng.');
     }
@@ -886,6 +1280,14 @@ window.voidOrder = function (orderId) {
     } else {
         // Hủy đơn hàng -> trừ doanh thu
         report.tongThu -= order.total;
+
+        if (order.paymentMethod === 'Chuyển khoản') {
+            report.tongChuyenKhoan = Math.max(0, (report.tongChuyenKhoan || 0) - order.total);
+        } else if (order.paymentMethod === 'Nợ') {
+            report.tongNo = Math.max(0, (report.tongNo || 0) - order.total);
+        } else {
+            report.tongTienMat = Math.max(0, (report.tongTienMat || 0) - order.total);
+        }
 
         let totalCups = order.items.reduce((sum, item) => sum + item.qty, 0);
         report.tongLy -= totalCups;
@@ -919,6 +1321,14 @@ window.voidOrder = function (orderId) {
     report.orders = orders;
 
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
+
+    // Đồng bộ hủy đơn và kho lên Cloud
+    if (typeof voidOrderFromCloud === 'function') {
+        voidOrderFromCloud(orderId);
+    }
+    if (typeof syncInventoryToCloud === 'function') {
+        syncInventoryToCloud(khoHienTai);
+    }
 
     updateVirtualStock();
     renderInventory();
@@ -1042,12 +1452,12 @@ function renderRecipeIngredients() {
         const nlUnit = getIngredientUnit(nl_id);
 
         recipeIngredientsList.innerHTML += `
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-main);">
-                <div style="flex: 1; font-weight: 500;">${nlName}</div>
-                <div style="display: flex; gap: 10px; align-items: center;">
-                    <input type="number" value="${qty}" class="recipe-qty-input" data-nl="${nl_id}" style="width: 70px; padding: 5px; text-align: right; border-radius: 5px; border: 1px solid var(--border-color);">
-                    <span style="width: 40px; font-size: 0.9rem; color: var(--text-muted);">${nlUnit}</span>
-                    <button onclick="removeRecipeIngredient('${nl_id}')" style="background: var(--danger); color: white; border: none; padding: 5px 10px; border-radius: 5px; cursor: pointer;"><i class="fas fa-trash"></i></button>
+            <div class="recipe-ingredient-row">
+                <div style="flex:1;font-weight:500;">${nlName}</div>
+                <div class="recipe-ingredient-actions">
+                    <input type="number" value="${qty}" class="recipe-qty-input" data-nl="${nl_id}">
+                    <span class="recipe-unit">${nlUnit}</span>
+                    <button onclick="removeRecipeIngredient('${nl_id}')" class="recipe-remove-btn"><i class="fas fa-trash"></i></button>
                 </div>
             </div>
         `;
@@ -1114,4 +1524,292 @@ document.getElementById('reset-recipes-btn').onclick = () => {
 // Khởi tạo options
 renderRecipeSelect();
 renderAddIngredientSelect();
+
+// TACTILE RIPPLE MICRO-INTERACTION
+document.addEventListener('pointerdown', (e) => {
+    const btn = e.target.closest('.btn-size, .cat-btn, .checkout-btn, .btn-primary, .btn-danger, .btn-secondary, .nav-btn, .delete-btn, .qty-btn');
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const ripple = document.createElement('span');
+    ripple.className = 'ripple-wave';
+    const size = Math.max(rect.width, rect.height);
+    ripple.style.width = ripple.style.height = `${size}px`;
+    ripple.style.left = `${e.clientX - rect.left - size / 2}px`;
+    ripple.style.top = `${e.clientY - rect.top - size / 2}px`;
+    btn.appendChild(ripple);
+    setTimeout(() => ripple.remove(), 550);
+});
+
+// ==========================================================================
+// QUẢN LÝ MENU & GIÁ BÁN (TAB CÀI ĐẶT)
+// ==========================================================================
+let currentManageCategory = 'all';
+
+function renderMenuManageCatFilter() {
+    const filterContainer = document.getElementById('menu-manage-cat-filter');
+    if (!filterContainer) return;
+
+    const cats = ['all', ...new Set(currentMenu.map(m => m.category))];
+    filterContainer.innerHTML = '';
+
+    cats.forEach(cat => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `cat-btn ${cat === currentManageCategory ? 'active' : ''}`;
+        if (cat === 'all') {
+            btn.textContent = '🌟 Tất cả';
+        } else {
+            const icon = CAT_ICON_MAP[cat] || '';
+            btn.textContent = icon ? `${icon} ${cat}` : cat;
+        }
+        btn.onclick = () => {
+            currentManageCategory = cat;
+            document.querySelectorAll('#menu-manage-cat-filter .cat-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            renderMenuManagerList();
+        };
+        filterContainer.appendChild(btn);
+    });
+}
+
+function renderMenuManagerList() {
+    const container = document.getElementById('menu-manager-list');
+    if (!container) return;
+
+    container.innerHTML = '';
+    const items = currentManageCategory === 'all'
+        ? currentMenu
+        : currentMenu.filter(m => m.category === currentManageCategory);
+
+    if (items.length === 0) {
+        container.innerHTML = `<div style="text-align:center;padding:20px;color:var(--text-muted);font-size:0.9rem;">Không có món nào trong nhóm này.</div>`;
+        return;
+    }
+
+    items.forEach(item => {
+        const isCustom = item.id.startsWith('custom_');
+        const card = document.createElement('div');
+        card.className = `menu-manage-card ${item.disabled ? 'is-disabled' : ''}`;
+        card.innerHTML = `
+            <div class="menu-manage-header">
+                <div class="menu-manage-title">
+                    <span class="menu-manage-icon">${item.icon || '☕'}</span>
+                    <div>
+                        <div class="menu-manage-name">${item.name}</div>
+                        <span class="menu-manage-cat-tag">${item.category}</span>
+                    </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                    <label class="switch-wrap" title="Bật/Tắt bán món này">
+                        <input type="checkbox" ${item.disabled ? '' : 'checked'} onchange="toggleItemAvailability('${item.id}', this.checked)">
+                        <span class="switch-slider"></span>
+                        <span class="switch-label">${item.disabled ? 'Tạm ngưng' : 'Đang bán'}</span>
+                    </label>
+                    ${isCustom ? `<button type="button" class="btn-delete-custom-item" onclick="deleteCustomMenuItem('${item.id}')" title="Xóa món này"><i class="fas fa-trash"></i></button>` : ''}
+                </div>
+            </div>
+            <div class="menu-manage-prices">
+                <div class="price-input-group">
+                    <label>Size M:</label>
+                    <input type="number" step="1000" min="0" placeholder="Chưa có" value="${item.price.M || ''}" onchange="updateItemPrice('${item.id}', 'M', this.value)">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">đ</span>
+                </div>
+                <div class="price-input-group">
+                    <label>Size L:</label>
+                    <input type="number" step="1000" min="0" placeholder="Chưa có" value="${item.price.L || ''}" onchange="updateItemPrice('${item.id}', 'L', this.value)">
+                    <span style="font-size:0.8rem;color:var(--text-muted);">đ</span>
+                </div>
+            </div>
+        `;
+        container.appendChild(card);
+    });
+}
+
+window.toggleItemAvailability = function (itemId, isAvailable) {
+    const item = currentMenu.find(m => m.id === itemId);
+    if (item) {
+        item.disabled = !isAvailable;
+        localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+        renderMenu();
+        renderMenuManagerList();
+        showToast(isAvailable ? `Đã mở bán: ${item.name}` : `Đã tạm ngưng: ${item.name}`);
+    }
+};
+
+window.updateItemPrice = function (itemId, size, newPrice) {
+    const item = currentMenu.find(m => m.id === itemId);
+    if (!item) return;
+
+    const val = parseInt(newPrice);
+    if (isNaN(val) || val <= 0) {
+        delete item.price[size];
+    } else {
+        item.price[size] = val;
+    }
+
+    localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+    renderMenu();
+    showToast(`Đã đổi giá ${item.name} (${size})!`);
+};
+
+window.deleteCustomMenuItem = function (itemId) {
+    const item = currentMenu.find(m => m.id === itemId);
+    if (!item) return;
+
+    if (confirm(`Bạn có chắc muốn xóa vĩnh viễn món "${item.name}" khỏi menu?`)) {
+        currentMenu = currentMenu.filter(m => m.id !== itemId);
+        localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+        renderCategories();
+        renderMenu();
+        renderMenuManageCatFilter();
+        renderMenuManagerList();
+        renderRecipeSelect();
+        showToast(`Đã xóa món "${item.name}"`);
+    }
+};
+
+window.resetDefaultMenu = function () {
+    if (confirm('Khôi phục toàn bộ danh sách món và giá bán về mặc định ban đầu?')) {
+        currentMenu = JSON.parse(JSON.stringify(MENU));
+        localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+        renderCategories();
+        renderMenu();
+        renderMenuManageCatFilter();
+        renderMenuManagerList();
+        renderRecipeSelect();
+        showToast('Đã khôi phục menu gốc!');
+    }
+};
+
+// MODAL THÊM MÓN MỚI
+const addItemModal = document.getElementById('add-item-modal');
+const openAddItemBtn = document.getElementById('open-add-item-btn');
+const closeAddItemBtn = document.getElementById('close-add-item-modal-btn');
+const submitNewItemBtn = document.getElementById('submit-new-item-btn');
+
+if (openAddItemBtn && addItemModal) {
+    openAddItemBtn.onclick = () => {
+        document.getElementById('new-item-name').value = '';
+        document.getElementById('new-item-price-m').value = '';
+        document.getElementById('new-item-price-l').value = '';
+        document.getElementById('new-item-addon-sua').checked = false;
+        document.getElementById('new-item-addon-matcha').checked = false;
+        addItemModal.classList.add('active');
+    };
+}
+
+if (closeAddItemBtn && addItemModal) {
+    closeAddItemBtn.onclick = () => {
+        addItemModal.classList.remove('active');
+    };
+}
+
+if (submitNewItemBtn && addItemModal) {
+    submitNewItemBtn.onclick = () => {
+        const name = document.getElementById('new-item-name').value.trim();
+        const category = document.getElementById('new-item-category').value;
+        const icon = document.getElementById('new-item-icon').value;
+        const priceM = parseInt(document.getElementById('new-item-price-m').value);
+        const priceL = parseInt(document.getElementById('new-item-price-l').value);
+        const hasAddonSua = document.getElementById('new-item-addon-sua').checked;
+        const hasAddonMatcha = document.getElementById('new-item-addon-matcha').checked;
+
+        if (!name) {
+            alert('Vui lòng nhập tên món!');
+            return;
+        }
+
+        const priceObj = {};
+        if (!isNaN(priceM) && priceM > 0) priceObj.M = priceM;
+        if (!isNaN(priceL) && priceL > 0) priceObj.L = priceL;
+
+        if (Object.keys(priceObj).length === 0) {
+            alert('Vui lòng nhập ít nhất giá của Size M hoặc Size L!');
+            return;
+        }
+
+        const id = 'custom_' + Date.now();
+        const newItem = {
+            id,
+            name,
+            category,
+            icon,
+            price: priceObj,
+            hasAddonSua,
+            hasAddonMatcha,
+            congThuc: {
+                M: { nl_ly_m: 1 },
+                L: { nl_ly_l: 1 }
+            },
+            disabled: false
+        };
+
+        currentMenu.push(newItem);
+        localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+
+        addItemModal.classList.remove('active');
+        renderCategories();
+        renderMenu();
+        renderMenuManageCatFilter();
+        renderMenuManagerList();
+        renderRecipeSelect();
+        showToast(`Đã thêm món mới: ${name}!`);
+    };
+}
+
+// Khởi tạo menu manager
+renderMenuManageCatFilter();
+renderMenuManagerList();
+
+// ==========================================================================
+// SERVICE WORKER & PWA INSTALL LOGIC
+// ==========================================================================
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').then((reg) => {
+            console.log('HanKafe ServiceWorker registered:', reg.scope);
+        }).catch((err) => {
+            console.log('HanKafe ServiceWorker failed:', err);
+        });
+    });
+}
+
+let deferredPwaPrompt = null;
+const pwaInstallBtn = document.getElementById('pwa-install-btn');
+
+window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPwaPrompt = e;
+    if (pwaInstallBtn) {
+        pwaInstallBtn.innerHTML = '<i class="fas fa-download"></i> Cài Đặt Ngay';
+    }
+});
+
+if (pwaInstallBtn) {
+    pwaInstallBtn.onclick = async () => {
+        if (deferredPwaPrompt) {
+            deferredPwaPrompt.prompt();
+            const { outcome } = await deferredPwaPrompt.userChoice;
+            if (outcome === 'accepted') {
+                showToast('Đang cài đặt Han.Kafé về màn hình chính...');
+            }
+            deferredPwaPrompt = null;
+        } else {
+            const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+            if (isIOS) {
+                alert('Để cài đặt trên iPhone/iPad:\n1. Bấm nút Chia Sẻ (icon mũi tên ở thanh Safari)\n2. Chọn "Thêm vào MH chính" (Add to Home Screen)');
+            } else {
+                alert('Ứng dụng đã sẵn sàng chạy Offline!\nNếu muốn cài đặt ra màn hình chính, hãy mở Menu trình duyệt (dấu 3 chấm) -> Chọn "Cài đặt ứng dụng" hoặc "Thêm vào màn hình chính".');
+            }
+        }
+    };
+}
+
+window.addEventListener('appinstalled', () => {
+    showToast('Han.Kafé đã được cài đặt thành công!');
+    if (pwaInstallBtn) {
+        pwaInstallBtn.innerHTML = '✓ Đã Cài Đặt';
+        pwaInstallBtn.disabled = true;
+    }
+});
 

@@ -214,7 +214,7 @@ const MENU = [
         price: { L: 18000 },
         hasAddonSua: false, hasAddonMatcha: false,
         congThuc: {
-            L: { nl_traden: 210, nl_duong: 50, nl_tac: 2, nl_tc_den: 60, nl_ly_l: 1 }
+            L: { nl_traden: 200, nl_duong: 50, nl_tac: 2, nl_tc_den: 60, nl_ly_l: 1 }
         }
     },
     {
@@ -222,7 +222,7 @@ const MENU = [
         price: { L: 18000 },
         hasAddonSua: false, hasAddonMatcha: false,
         congThuc: {
-            L: { nl_thaixanh: 150, nl_duong: 35, nl_tac: 2, nl_tc_den: 30, nl_ly_l: 1 }
+            L: { nl_thaixanh: 150, nl_tralai: 50, nl_duong: 50, nl_tac: 3, nl_tc_den: 30, nl_ly_l: 1 }
         }
     },
     {
@@ -231,7 +231,7 @@ const MENU = [
         hasAddonSua: false, hasAddonMatcha: false,
         congThuc: {
             M: { nl_tradao: 150, nl_syrupdao: 30, nl_duong: 20, nl_tac: 1, nl_daomieng: 2, nl_tc_3q: 30, nl_ly_m: 1 },
-            L: { nl_tradao: 200, nl_nuoc_cam: 40, nl_syrupdao: 30, nl_duong: 20, nl_tac: 1, nl_daomieng: 3, nl_tc_3q: 30, nl_ly_l: 1 }
+            L: { nl_tradao: 200, nl_nuoc_cam: 40, nl_syrupdao: 30, nl_duong: 20, nl_tac: 1, nl_daomieng: 2, nl_tc_3q: 30, nl_ly_l: 1 }
         }
     },
     {
@@ -239,7 +239,7 @@ const MENU = [
         price: { L: 28000 },
         hasAddonSua: false, hasAddonMatcha: false,
         congThuc: {
-            L: { nl_tralai: 150, nl_chunkyvai: 40, nl_syrupvai: 30, nl_duong: 20, nl_cunang: 30, nl_vaimieng: 1, nl_tac: 1, nl_ly_l: 1 }
+            L: { nl_tralai: 150, nl_chunkyvai: 35, nl_syrupvai: 25, nl_duong: 20, nl_cunang: 30, nl_vaimieng: 1, nl_tac: 1, nl_ly_l: 1 }
         }
     },
     {
@@ -247,7 +247,7 @@ const MENU = [
         price: { L: 28000 },
         hasAddonSua: false, hasAddonMatcha: false,
         congThuc: {
-            L: { nl_tralai: 150, nl_siroluu: 20, nl_duong: 10, nl_siroatiso: 30, nl_tac: 1, nl_hatluu: 30, nl_thachdua: 30, nl_ly_l: 1 }
+            L: { nl_tralai: 150, nl_siroluu: 20, nl_duong: 10, nl_siroatiso: 20, nl_tac: 1, nl_hatluu: 30, nl_thachdua: 30, nl_ly_l: 1 }
         }
     },
 

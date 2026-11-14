@@ -5,31 +5,60 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Han.Kafé POS</title>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- PWA Settings -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#2a1810">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Han.Kafé">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <!-- Main Style with Cache Buster -->
+    <link rel="stylesheet" href="style.css?v=2.8">
 </head>
 
 <body>
     <div id="app">
         <!-- HEADER -->
         <header class="header">
-            <h1>Han.Kafé</h1>
+            <div class="header-inner">
+                <div class="brand">
+                    <div class="brand-icon-wrap">☕</div>
+                    <div>
+                        <h1 class="brand-title">Han.Kafé</h1>
+                        <span class="brand-subtitle">Cà phê &amp; Trà · POS</span>
+                    </div>
+                </div>
+                <div class="header-status">
+                    <span class="status-dot"></span>
+                    <span class="status-text">Đang mở ca</span>
+                </div>
+            </div>
         </header>
 
-        <!-- TAB 1: BÁN HÀNG -->
+        <!-- ==================== TAB 1: BÁN HÀNG ==================== -->
         <main id="tab-sales" class="tab-content active">
+            <!-- Categories Pills -->
             <div class="menu-categories">
                 <!-- Categories will be generated dynamically -->
             </div>
 
+            <!-- Menu Grid -->
             <div id="menu-grid" class="menu-grid">
                 <!-- Menu items will be generated here -->
             </div>
         </main>
 
-        <!-- CART DRAWER / SIDEBAR -->
+        <!-- CART OVERLAY (backdrop) -->
+        <div id="cart-overlay" class="cart-overlay"></div>
+
+        <!-- CART BOTTOM SHEET / SIDE DRAWER -->
         <div id="cart-drawer" class="cart-drawer">
+            <div class="cart-handle"></div>
             <div class="cart-header">
                 <h2>Giỏ hàng (<span id="cart-count">0</span>)</h2>
                 <button id="close-cart-btn" class="close-btn"><i class="fas fa-times"></i></button>
@@ -46,53 +75,71 @@
                     <span>Tổng tiền:</span>
                     <span id="cart-total" class="price">0đ</span>
                 </div>
-
-                <div class="checkout-actions">
-                    <button id="checkout-btn" class="checkout-btn" style="width: 100%; background-color: #28a745; box-shadow: 0 4px 15px rgba(40, 167, 69, 0.4);">Thanh toán</button>
-                </div>
+                <button id="checkout-btn" class="checkout-btn">Thanh toán</button>
             </div>
         </div>
 
-        <!-- CART TOGGLE BUTTON (MOBILE) -->
-        <button id="cart-toggle-btn" class="floating-cart-btn">
-            <i class="fas fa-shopping-cart"></i>
-            <span id="floating-cart-count" class="badge">0</span>
-        </button>
+        <!-- MINI CART BAR (Sticky above bottom nav) -->
+        <div id="mini-cart-bar" class="mini-cart-bar hidden">
+            <div class="mini-cart-left">
+                <div class="mini-cart-icon-wrap">🛒</div>
+                <div>
+                    <div class="mini-cart-qty"><span id="mini-cart-count">0</span> món</div>
+                    <div class="mini-cart-preview" id="mini-cart-preview"></div>
+                </div>
+            </div>
+            <div class="mini-cart-right">
+                <span class="mini-cart-total" id="mini-cart-total">0đ</span>
+                <span class="mini-cart-arrow">→</span>
+            </div>
+        </div>
 
-        <!-- TAB 2: KHO & GIAO DỊCH -->
-        <main id="tab-inventory" class="tab-content">
-            <div class="section-header mt-20" style="margin-top: 20px;">
-                <h2>Ghi Nhận Khoản Chi</h2>
-                <button class="collapse-btn" onclick="toggleSection('expense-section', this)"><i class="fas fa-chevron-up"></i></button>
-            </div>
-            <div id="expense-section" class="inventory-list" style="margin-bottom: 20px; background: #fff; border-radius: 12px; padding: 15px; display: flex; flex-direction: column; gap: 10px;">
-                <input type="text" id="expense-desc" placeholder="Nội dung (VD: Mua đá, mua ly...)" style="padding: 12px; border-radius: 8px; border: 1px solid var(--border-color); font-size: 1rem; width: 100%;">
-                <input type="number" id="expense-amount" placeholder="Số tiền chi (VD: 20000)" style="padding: 12px; border-radius: 8px; border: 1px solid var(--border-color); font-size: 1rem; width: 100%;">
-                <button id="add-expense-btn" style="background-color: var(--danger); color: white; border: none; padding: 12px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 1rem; width: 100%;">Ghi Nhận Chi Tiền</button>
-            </div>
-
-            <div class="section-header mt-20" style="margin-top: 20px;">
-                <h2>Chi Tiết Bán Hàng</h2>
-                <button class="collapse-btn" onclick="toggleSection('sales-detail-list', this)"><i class="fas fa-chevron-up"></i></button>
-            </div>
-            <div id="sales-detail-list" class="inventory-list" style="margin-bottom: 20px; background: #fff; border-radius: 12px; padding: 10px;">
-                <!-- Detailed sales will be rendered here -->
-            </div>
-
-            <div class="section-header mt-20">
-                <h2>Đơn Hàng Gần Đây</h2>
+        <!-- ==================== TAB 2: ĐƠN HÀNG (TÁCH RIÊNG) ==================== -->
+        <main id="tab-orders" class="tab-content">
+            <div class="section-header">
+                <h2>🕒 Đơn Hàng Gần Đây</h2>
                 <button class="collapse-btn" onclick="toggleSection('recent-orders-list', this)"><i class="fas fa-chevron-up"></i></button>
             </div>
-            <div id="recent-orders-list" class="inventory-list" style="margin-bottom: 20px; background: #fff; border-radius: 12px; padding: 10px;">
+            <div id="recent-orders-list" class="recent-orders-wrap">
                 <!-- Lịch sử hóa đơn sẽ được render tại đây -->
             </div>
 
+            <div class="section-header mt-20">
+                <h2>📋 Chi Tiết Món Đã Bán</h2>
+                <button class="collapse-btn" onclick="toggleSection('sales-detail-list', this)"><i class="fas fa-chevron-up"></i></button>
+            </div>
+            <div id="sales-detail-list" class="sales-detail-wrap">
+                <!-- Detailed sales will be rendered here -->
+            </div>
+        </main>
+
+        <!-- ==================== TAB 3: KHO ==================== -->
+        <main id="tab-inventory" class="tab-content">
             <div class="section-header">
-                <h2>Tồn Kho Nguyên Liệu</h2>
-                <div style="display: flex; gap: 10px; align-items: center;">
-                    <button id="reset-inventory-btn" style="background-color: #6c757d; color: white; border: none; padding: 10px 15px; border-radius: 8px; font-weight: 600; cursor: pointer;">Khôi phục gốc</button>
-                    <button id="save-inventory-btn" class="btn-primary">Lưu Tồn Kho</button>
+                <h2>⚡ Ghi Nhận Khoản Chi</h2>
+                <button class="collapse-btn" onclick="toggleSection('expense-section', this)"><i class="fas fa-chevron-up"></i></button>
+            </div>
+            <div id="expense-section" class="expense-section">
+                <input type="text" id="expense-desc" class="expense-input" placeholder="Nội dung (VD: Mua đá, mua ly, sữa...)">
+                <input type="number" id="expense-amount" class="expense-input" placeholder="Số tiền chi (VD: 20000)">
+                <button id="add-expense-btn" class="btn-danger full-width">Ghi Nhận Chi Tiền</button>
+            </div>
+
+            <div class="section-header mt-20">
+                <h2>📦 Tồn Kho Nguyên Liệu</h2>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <button id="reset-inventory-btn" class="btn-secondary">Khôi phục</button>
+                    <button id="save-inventory-btn" class="btn-primary">Lưu Kho</button>
                     <button class="collapse-btn" onclick="toggleSection('inventory-list', this)"><i class="fas fa-chevron-up"></i></button>
+                </div>
+            </div>
+
+            <!-- Low stock alert -->
+            <div id="low-stock-alert" class="low-stock-alert hidden">
+                <span class="low-stock-alert-icon">⚠️</span>
+                <div class="low-stock-alert-text">
+                    <strong>Sắp hết nguyên liệu</strong>
+                    <span id="low-stock-names"></span>
                 </div>
             </div>
 
@@ -101,111 +148,210 @@
             </div>
         </main>
 
-        <!-- TAB 3: CÔNG THỨC -->
-        <main id="tab-recipes" class="tab-content">
-            <div class="section-header">
-                <h2>Chỉnh Sửa Công Thức</h2>
-            </div>
-            <div style="display: flex; gap: 10px; margin-bottom: 20px;">
-                <select id="recipe-select" style="flex: 1; padding: 10px; border-radius: 8px; border: 1px solid var(--border-color); font-size: 1rem; background: white;">
-                    <option value="">-- Chọn món --</option>
-                </select>
-                <button id="reset-recipes-btn" style="background-color: #6c757d; color: white; border: none; padding: 10px 15px; border-radius: 8px; font-weight: 600; cursor: pointer;">Khôi phục gốc</button>
-            </div>
-
-            <div id="recipe-editor-container" style="display: none; background: #fff; padding: 15px; border-radius: 12px; box-shadow: var(--shadow-sm);">
-                <div id="recipe-size-tabs" style="display: flex; gap: 10px; margin-bottom: 15px;">
-                    <!-- Size buttons will be injected here -->
-                </div>
-                
-                <h4 style="margin-bottom: 10px; color: var(--text-main);">Công thức Size <span id="current-recipe-size"></span></h4>
-                <div id="recipe-ingredients-list" style="margin-bottom: 15px; display: flex; flex-direction: column; gap: 10px;">
-                    <!-- List of ingredients -->
-                </div>
-                
-                <div style="display: flex; gap: 10px; margin-bottom: 20px;">
-                    <select id="add-ingredient-select" style="flex: 1; padding: 10px; border-radius: 8px; border: 1px solid var(--border-color); font-size: 0.9rem; background: white;">
-                        <option value="">-- Chọn nguyên liệu --</option>
-                    </select>
-                    <input type="number" id="add-ingredient-qty" placeholder="SL" style="width: 70px; padding: 10px; border-radius: 8px; border: 1px solid var(--border-color); font-size: 0.9rem;">
-                    <button id="add-ingredient-btn" class="btn-primary" style="padding: 10px; font-size: 0.9rem;">Thêm</button>
-                </div>
-                
-                <button id="save-recipe-btn" class="btn-primary full-width">Lưu Công Thức Này</button>
-            </div>
-        </main>
-
-        <!-- TAB 4: BÁO CÁO -->
+        <!-- ==================== TAB 4: BÁO CÁO ==================== -->
         <main id="tab-reports" class="tab-content">
-            <div class="section-header mt-20" style="margin-top: 20px;">
-                <h2>Báo Cáo Ca Hiện Tại</h2>
+            <div class="section-header">
+                <h2>📊 Báo Cáo Ca Hiện Tại</h2>
             </div>
-            <div class="dashboard-cards" style="margin-bottom: 20px;">
-                <div class="card" style="grid-column: span 2; background: #fff; border: 2px solid #a67c52; border-radius: 12px; padding: 15px;">
-                    <h3 style="color: var(--text-muted); font-size: 0.9rem;">Tổng (Thực nhận)</h3>
-                    <p id="total-net" style="color: var(--text-main);">0đ</p>
+            <div class="dashboard-cards" style="margin-bottom:15px;">
+                <div class="card card-wide">
+                    <h3>Tổng (Thực nhận)</h3>
+                    <p id="total-net">0đ</p>
                 </div>
-                <div class="card" style="background: #fff; border: 2px solid #a67c52; border-radius: 12px; padding: 15px;">
-                    <h3 style="color: var(--text-muted); font-size: 0.9rem;">Tiền Thu</h3>
-                    <p id="total-revenue" style="color: var(--text-main);">0đ</p>
+                <div class="card">
+                    <h3>Tiền Thu</h3>
+                    <p id="total-revenue" style="color:var(--success);">0đ</p>
                 </div>
-                <div class="card" style="background: #fff; border: 2px solid #a67c52; border-radius: 12px; padding: 15px;">
-                    <h3 style="color: var(--text-muted); font-size: 0.9rem;">Tiền Chi</h3>
-                    <p id="total-expense" style="color: var(--text-main);">0đ</p>
+                <div class="card">
+                    <h3>Tiền Chi</h3>
+                    <p id="total-expense" style="color:var(--danger);">0đ</p>
                 </div>
-                <div class="card" style="background: #fff; border: 2px solid #a67c52; border-radius: 12px; padding: 15px;">
-                    <h3 style="color: var(--text-muted); font-size: 0.9rem;">Ly Đã Bán</h3>
-                    <p id="total-cups" style="color: var(--text-main);">0</p>
+                <div class="card">
+                    <h3>Ly Đã Bán</h3>
+                    <p id="total-cups" style="color:var(--coffee-dark);">0</p>
                 </div>
             </div>
 
-            <div class="section-header mt-20" style="margin-top: 20px;">
-                <h2>Báo Cáo Tháng (Tự reset vào ngày 2)</h2>
+            <!-- Chi tiết phương thức thanh toán trong ca -->
+            <div class="payment-method-summary" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:15px;">
+                <div class="card" style="padding:10px;text-align:center;">
+                    <h3 style="font-size:0.75rem;margin-bottom:4px;">💵 Tiền mặt</h3>
+                    <p id="total-cash" style="color:var(--coffee-900);font-size:0.95rem;font-weight:700;">0đ</p>
+                </div>
+                <div class="card" style="padding:10px;text-align:center;">
+                    <h3 style="font-size:0.75rem;margin-bottom:4px;">📱 Chuyển khoản</h3>
+                    <p id="total-transfer" style="color:#2563eb;font-size:0.95rem;font-weight:700;">0đ</p>
+                </div>
+                <div class="card" style="padding:10px;text-align:center;">
+                    <h3 style="font-size:0.75rem;margin-bottom:4px;">📝 Ghi nợ</h3>
+                    <p id="total-debt" style="color:#d97706;font-size:0.95rem;font-weight:700;">0đ</p>
+                </div>
+            </div>
+
+            <!-- Top items chart -->
+            <div class="section-header mt-20">
+                <h2>🏆 Top Món Bán Chạy</h2>
+            </div>
+            <div id="top-items-chart" class="top-items-chart" style="margin-bottom:15px;">
+                <div style="color:var(--text-muted);font-size:0.9rem;padding:4px 0;">Chưa có dữ liệu bán hàng.</div>
+            </div>
+
+            <div class="section-header mt-20">
+                <h2>📅 Báo Cáo Tháng (Tự reset ngày 2)</h2>
                 <button class="collapse-btn" onclick="toggleSection('monthly-report-section', this)"><i class="fas fa-chevron-up"></i></button>
             </div>
-            <div id="monthly-report-section" style="margin-bottom: 20px;">
-                <div class="dashboard-cards" style="margin-bottom: 10px;">
-                    <div class="card" style="grid-column: span 2; background: #fff; border: 2px solid #a67c52; border-radius: 12px; padding: 15px;">
-                        <h3 style="color: var(--text-muted); font-size: 0.9rem;">Tổng Tháng (Thực nhận)</h3>
-                        <p id="month-total-net" style="color: var(--text-main);">0đ</p>
+            <div id="monthly-report-section">
+                <div class="dashboard-cards" style="margin-bottom:10px;">
+                    <div class="card card-wide">
+                        <h3>Tổng Tháng (Thực nhận)</h3>
+                        <p id="month-total-net">0đ</p>
                     </div>
-                    <div class="card" style="background: #fff; border: 2px solid #a67c52; border-radius: 12px; padding: 15px;">
-                        <h3 style="color: var(--text-muted); font-size: 0.9rem;">Tiền Thu Tháng</h3>
-                        <p id="month-total-revenue" style="color: var(--text-main);">0đ</p>
+                    <div class="card">
+                        <h3>Tiền Thu Tháng</h3>
+                        <p id="month-total-revenue" style="color:var(--success);">0đ</p>
                     </div>
-                    <div class="card" style="background: #fff; border: 2px solid #a67c52; border-radius: 12px; padding: 15px;">
-                        <h3 style="color: var(--text-muted); font-size: 0.9rem;">Tiền Chi Tháng</h3>
-                        <p id="month-total-expense" style="color: var(--text-main);">0đ</p>
+                    <div class="card">
+                        <h3>Tiền Chi Tháng</h3>
+                        <p id="month-total-expense" style="color:var(--danger);">0đ</p>
                     </div>
-                    <div class="card" style="background: #fff; border: 2px solid #a67c52; border-radius: 12px; padding: 15px;">
-                        <h3 style="color: var(--text-muted); font-size: 0.9rem;">Ly Đã Bán Tháng</h3>
-                        <p id="month-total-cups" style="color: var(--text-main);">0</p>
+                    <div class="card">
+                        <h3>Ly Đã Bán Tháng</h3>
+                        <p id="month-total-cups" style="color:var(--coffee-dark);">0</p>
                     </div>
                 </div>
-                <div id="monthly-history-list" class="inventory-list" style="background: #fff; border-radius: 12px; padding: 10px; max-height: 300px; overflow-y: auto;">
+                <div id="monthly-history-list" class="monthly-history-wrap">
                     <!-- Lịch sử chốt ca từng ngày sẽ được render ở đây -->
                 </div>
             </div>
 
-            <button id="close-shift-btn" class="btn-danger full-width mt-20" style="margin-bottom: 30px;">Chốt Ca & Reset Báo Cáo</button>
+            <button id="close-shift-btn" class="btn-danger full-width mt-20" style="margin-bottom:30px;">Chốt Ca &amp; Lưu Báo Cáo</button>
         </main>
-        <!-- BOTTOM NAVIGATION -->
+
+        <!-- ==================== TAB 5: CÀI ĐẶT (MỚI) ==================== -->
+        <main id="tab-settings" class="tab-content">
+            <!-- ==================== QUẢN LÝ MENU & GIÁ BÁN ==================== -->
+            <div class="section-header">
+                <h2>🏷️ Quản Lý Menu &amp; Giá Bán</h2>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <button id="open-add-item-btn" class="btn-primary" style="padding:7px 12px;font-size:0.82rem;display:flex;align-items:center;gap:6px;">
+                        <i class="fas fa-plus"></i> Thêm món
+                    </button>
+                    <button class="collapse-btn" onclick="toggleSection('menu-manager-wrap', this)"><i class="fas fa-chevron-up"></i></button>
+                </div>
+            </div>
+            <div id="menu-manager-wrap" style="margin-bottom:24px;">
+                <div class="menu-categories" id="menu-manage-cat-filter" style="margin-bottom:12px;">
+                    <!-- Filter pills for categories -->
+                </div>
+                <div id="menu-manager-list" class="menu-manager-list">
+                    <!-- Dynamic cards for each drink -->
+                </div>
+                <div style="margin-top:14px;">
+                    <button id="reset-default-menu-btn" class="btn-secondary full-width" onclick="resetDefaultMenu()">
+                        <i class="fas fa-rotate-left"></i> Khôi phục menu gốc
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-header mt-20">
+                <h2>📖 Quản Lý Công Thức</h2>
+            </div>
+            <div style="display:flex;gap:10px;margin-bottom:15px;">
+                <select id="recipe-select" class="recipe-select">
+                    <option value="">-- Chọn món để sửa công thức --</option>
+                </select>
+                <button id="reset-recipes-btn" class="btn-secondary">Khôi phục gốc</button>
+            </div>
+
+            <div id="recipe-editor-container" class="recipe-editor-container" style="display:none;margin-bottom:20px;">
+                <div id="recipe-size-tabs" class="recipe-size-tabs">
+                    <!-- Size buttons will be injected here -->
+                </div>
+
+                <h4 style="margin-bottom:10px;color:var(--text-main);font-size:0.95rem;">Công thức Size <span id="current-recipe-size"></span></h4>
+                <div id="recipe-ingredients-list" style="margin-bottom:15px;display:flex;flex-direction:column;gap:8px;">
+                    <!-- List of ingredients -->
+                </div>
+
+                <div class="recipe-add-row">
+                    <select id="add-ingredient-select" class="recipe-select">
+                        <option value="">-- Chọn nguyên liệu --</option>
+                    </select>
+                    <input type="number" id="add-ingredient-qty" class="recipe-qty-add" placeholder="SL">
+                    <button id="add-ingredient-btn" class="btn-primary" style="padding:10px 14px;font-size:0.88rem;">Thêm</button>
+                </div>
+
+                <button id="save-recipe-btn" class="btn-primary full-width">Lưu Công Thức Này</button>
+            </div>
+
+            <!-- CƠ SỞ DỮ LIỆU CLOUD (SUPABASE) -->
+            <div class="section-header mt-20">
+                <h2>☁️ Cơ Sở Dữ Liệu Cloud (Supabase)</h2>
+            </div>
+            <div class="settings-card" style="padding:14px;margin-bottom:15px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+                    <div style="display:flex;align-items:center;gap:10px;">
+                        <span id="cloud-status-dot" style="width:10px;height:10px;border-radius:50%;background:#16a34a;display:inline-block;"></span>
+                        <span id="cloud-status-text" style="font-weight:600;font-size:0.9rem;color:var(--coffee-900);">Đã kết nối mây Supabase</span>
+                    </div>
+                    <span style="font-size:0.75rem;color:var(--text-muted);background:var(--bg-muted);padding:3px 8px;border-radius:99px;border:1px solid var(--border-color);">cyoiuzdqnxnrwgbaoakn</span>
+                </div>
+                <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:12px;">Dữ liệu đơn hàng và tồn kho được tự động đồng bộ lên máy chủ Supabase khi có mạng. Bạn cũng có thể bấm đồng bộ thủ công bên dưới.</p>
+                <button type="button" onclick="syncAllToCloud()" class="btn-primary full-width" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:11px;">
+                    <i class="fas fa-rotate"></i> Đồng Bộ Toàn Bộ Lên Cloud Ngay
+                </button>
+            </div>
+
+            <!-- CÀI ĐẶT ỨNG DỤNG (PWA) -->
+            <div class="section-header mt-20">
+                <h2>📱 Cài Đặt Ứng Dụng (PWA)</h2>
+            </div>
+            <div class="settings-card" style="display:flex;align-items:center;justify-content:space-between;padding:14px;gap:12px;margin-bottom:15px;">
+                <div style="display:flex;align-items:center;gap:12px;">
+                    <div style="width:44px;height:44px;border-radius:12px;background:var(--coffee-900);display:flex;align-items:center;justify-content:center;font-size:1.4rem;box-shadow:0 3px 8px rgba(42,24,16,0.25);">☕</div>
+                    <div>
+                        <div style="font-weight:700;font-size:0.95rem;color:var(--coffee-900);">Cài Đặt Về Màn Hình Chính</div>
+                        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;">Mở toàn màn hình, chạy offline 100% không cần mạng</div>
+                    </div>
+                </div>
+                <button id="pwa-install-btn" class="btn-primary" style="padding:9px 14px;font-size:0.84rem;white-space:nowrap;">
+                    <i class="fas fa-download"></i> Cài Đặt
+                </button>
+            </div>
+
+            <!-- Thông tin ứng dụng -->
+            <div class="section-header mt-20">
+                <h2>ℹ️ Thông Tin Ứng Dụng</h2>
+            </div>
+            <div class="settings-card" style="text-align:center;padding:18px;">
+                <div style="font-size:1.8rem;margin-bottom:6px;">☕</div>
+                <div style="font-weight:700;color:var(--coffee-900);font-size:1.1rem;">Han.Kafé POS</div>
+                <div style="font-size:0.8rem;color:var(--text-muted);margin-top:2px;">Phiên bản v2.3 · Offline PWA ready</div>
+                <div style="font-size:0.75rem;color:var(--text-subtle);margin-top:8px;">Thiết kế chuẩn UI/UX Pro Max &amp; Design Taste Frontend</div>
+            </div>
+        </main>
+
+        <!-- ==================== BOTTOM NAVIGATION (5 TABS) ==================== -->
         <nav class="bottom-nav">
             <button class="nav-btn active" data-target="tab-sales">
                 <i class="fas fa-coffee"></i>
                 <span>Bán Hàng</span>
             </button>
+            <button class="nav-btn" data-target="tab-orders">
+                <i class="fas fa-receipt"></i>
+                <span>Đơn Hàng</span>
+            </button>
             <button class="nav-btn" data-target="tab-inventory">
-                <i class="fas fa-box"></i>
-                <span>Kho & Giao Dịch</span>
+                <i class="fas fa-boxes-stacked"></i>
+                <span>Kho</span>
             </button>
             <button class="nav-btn" data-target="tab-reports">
-                <i class="fas fa-chart-line"></i>
+                <i class="fas fa-chart-pie"></i>
                 <span>Báo Cáo</span>
             </button>
-            <button class="nav-btn" data-target="tab-recipes">
-                <i class="fas fa-book-open"></i>
-                <span>Công Thức</span>
+            <button class="nav-btn" data-target="tab-settings">
+                <i class="fas fa-gear"></i>
+                <span>Cài Đặt</span>
             </button>
         </nav>
 
@@ -237,9 +383,131 @@
                             <!-- Populated by JS -->
                         </div>
                     </div>
+
+                    <!-- GHI CHÚ MÓN TRONG LÚC CHỌN -->
+                    <div class="addon-group">
+                        <div class="addon-group-header">
+                            <h4>Ghi Chú Món</h4>
+                            <span class="addon-hint">Ít đá, ít ngọt...</span>
+                        </div>
+                        <div class="quick-note-pills" id="quick-note-pills">
+                            <button type="button" class="quick-note-btn" data-note="Ít đá" onclick="toggleQuickNote(this)">Ít đá</button>
+                            <button type="button" class="quick-note-btn" data-note="Không đá" onclick="toggleQuickNote(this)">Không đá</button>
+                            <button type="button" class="quick-note-btn" data-note="Đá riêng" onclick="toggleQuickNote(this)">Đá riêng</button>
+                            <button type="button" class="quick-note-btn" data-note="Ít ngọt" onclick="toggleQuickNote(this)">Ít ngọt</button>
+                            <button type="button" class="quick-note-btn" data-note="Không đường" onclick="toggleQuickNote(this)">Không đường</button>
+                            <button type="button" class="quick-note-btn" data-note="Nhiều sữa" onclick="toggleQuickNote(this)">Nhiều sữa</button>
+                        </div>
+                        <input type="text" id="modal-item-note" class="modal-note-input" placeholder="Nhập ghi chú riêng cho món này..." autocomplete="off">
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button id="add-to-cart-modal-btn" class="btn-primary full-width">Thêm vào giỏ</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL FOR ADDING NEW ITEM -->
+        <div id="add-item-modal" class="modal-overlay">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>➕ Thêm Món Mới Vào Menu</h3>
+                    <button id="close-add-item-modal-btn" class="close-btn"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="modal-body">
+                    <div style="margin-bottom:12px;">
+                        <label style="font-size:0.85rem;font-weight:700;color:var(--text-main);display:block;margin-bottom:4px;">Tên món *</label>
+                        <input type="text" id="new-item-name" class="modal-note-input" placeholder="VD: Cà phê cốt dừa, Trà mãng cầu..." autocomplete="off">
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:700;color:var(--text-main);display:block;margin-bottom:4px;">Nhóm món</label>
+                            <select id="new-item-category" class="recipe-select" style="width:100%;">
+                                <option value="Cà phê">☕ Cà phê</option>
+                                <option value="Tea">🍹 Tea</option>
+                                <option value="Trà sữa">🧋 Trà sữa</option>
+                                <option value="Matcha">🍵 Matcha</option>
+                                <option value="Cacao">🍫 Cacao</option>
+                                <option value="Khoai môn">🍠 Khoai môn</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:700;color:var(--text-main);display:block;margin-bottom:4px;">Icon hiển thị</label>
+                            <select id="new-item-icon" class="recipe-select" style="width:100%;">
+                                <option value="☕">☕ Cà phê</option>
+                                <option value="🍹">🍹 Nước trà</option>
+                                <option value="🧋">🧋 Trà sữa</option>
+                                <option value="🍵">🍵 Matcha</option>
+                                <option value="🥛">🥛 Sữa tươi</option>
+                                <option value="🍫">🍫 Cacao</option>
+                                <option value="🍠">🍠 Khoai môn</option>
+                                <option value="🥥">🥥 Cốt dừa</option>
+                                <option value="🍦">🍦 Kem</option>
+                                <option value="🍋">🍋 Chanh</option>
+                                <option value="🍓">🍓 Dâu</option>
+                                <option value="🍑">🍑 Đào</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:700;color:var(--text-main);display:block;margin-bottom:4px;">Giá Size M (đ)</label>
+                            <input type="number" id="new-item-price-m" class="modal-note-input" placeholder="VD: 20000" step="1000">
+                        </div>
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:700;color:var(--text-main);display:block;margin-bottom:4px;">Giá Size L (đ)</label>
+                            <input type="number" id="new-item-price-l" class="modal-note-input" placeholder="VD: 25000" step="1000">
+                        </div>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+                        <label class="checkbox-item" style="cursor:pointer;">
+                            <div><input type="checkbox" id="new-item-addon-sua"> Có tùy chọn Đổi sữa (Oatside)</div>
+                        </label>
+                        <label class="checkbox-item" style="cursor:pointer;">
+                            <div><input type="checkbox" id="new-item-addon-matcha"> Có tùy chọn Đổi Matcha MK4</div>
+                        </label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" id="submit-new-item-btn" class="btn-primary full-width">Tạo Món Mới</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL CHỌN PHƯƠNG THỨC THANH TOÁN -->
+        <div id="payment-modal" class="modal-overlay">
+            <div class="modal-content" style="max-width:350px;text-align:center;">
+                <div class="modal-header">
+                    <h3>Phương Thức Thanh Toán</h3>
+                    <button id="close-payment-modal-btn" class="close-btn" onclick="closePaymentModal()"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="modal-body" style="padding:1.25rem 1rem;">
+                    <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:4px;">Tổng tiền thanh toán</div>
+                    <div id="payment-modal-total" style="font-size:1.65rem;font-weight:800;color:var(--primary);margin-bottom:1.25rem;">0đ</div>
+                    
+                    <div style="display:flex;flex-direction:column;gap:10px;">
+                        <button type="button" class="btn-payment-option" onclick="confirmPayment('Tiền mặt')">
+                            <span class="pay-icon">💵</span>
+                            <div style="text-align:left;">
+                                <div style="font-weight:700;font-size:0.95rem;color:var(--coffee-900);">Tiền Mặt</div>
+                                <div style="font-size:0.75rem;color:var(--text-muted);">Khách thanh toán tiền mặt tại quầy</div>
+                            </div>
+                        </button>
+                        <button type="button" class="btn-payment-option" onclick="confirmPayment('Chuyển khoản')">
+                            <span class="pay-icon">📱</span>
+                            <div style="text-align:left;">
+                                <div style="font-weight:700;font-size:0.95rem;color:#1d4ed8;">Chuyển Khoản</div>
+                                <div style="font-size:0.75rem;color:var(--text-muted);">Khách quét mã QR / Banking</div>
+                            </div>
+                        </button>
+                        <button type="button" class="btn-payment-option" onclick="confirmPayment('Nợ')">
+                            <span class="pay-icon">📝</span>
+                            <div style="text-align:left;">
+                                <div style="font-weight:700;font-size:0.95rem;color:#b45309;">Ghi Nợ</div>
+                                <div style="font-size:0.75rem;color:var(--text-muted);">Khách quen ghi nợ tính sau</div>
+                            </div>
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -248,9 +516,13 @@
         <div id="toast" class="toast">Đã thêm vào giỏ hàng</div>
     </div>
 
-    <script src="js/nguyenlieu.js"></script>
-    <script src="js/menu.js"></script>
-    <script src="js/app.js"></script>
+    <!-- Supabase JS Library & Cloud Sync -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="js/config.js"></script>
+    <script src="js/supabase.js?v=2.8"></script>
+    <script src="js/nguyenlieu.js?v=2.8"></script>
+    <script src="js/menu.js?v=2.8"></script>
+    <script src="js/app.js?v=2.8"></script>
 </body>
 
 </html>
