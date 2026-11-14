@@ -1,5 +1,5 @@
 // HanKafe POS Service Worker (Offline First)
-const CACHE_NAME = 'hankafe-cache-v3.0';
+const CACHE_NAME = 'hankafe-cache-v3.1';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',

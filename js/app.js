@@ -846,6 +846,10 @@ window.confirmPayment = function (paymentMethod = 'Tiền mặt') {
     report.orders.unshift(orderObj);
     if (report.orders.length > 50) report.orders.pop();
 
+    if (typeof addUnsyncedOrderId === 'function') {
+        addUnsyncedOrderId(orderObj.id);
+    }
+
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
 
     // Đồng bộ Supabase Cloud
@@ -1193,6 +1197,10 @@ document.getElementById('add-expense-btn').onclick = () => {
     report.orders.unshift(orderObj);
     if (report.orders.length > 50) report.orders.pop();
 
+    if (typeof addUnsyncedOrderId === 'function') {
+        addUnsyncedOrderId(orderObj.id);
+    }
+
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
 
     // Đồng bộ chi tiền lên Cloud
@@ -1321,6 +1329,9 @@ window.voidOrder = async function (orderId) {
     // Đánh dấu đã hủy để ngăn tuyệt đối việc Cloud kéo lại
     if (typeof addDeletedOrderId === 'function') {
         addDeletedOrderId(orderId);
+    }
+    if (typeof removeUnsyncedOrderId === 'function') {
+        removeUnsyncedOrderId(orderId);
     }
 
     orders.splice(orderIndex, 1);

@@ -87,12 +87,43 @@ async function syncOrderToCloud(orderObj) {
             console.warn('Lỗi đồng bộ đơn hàng Supabase:', error.message);
         } else {
             updateCloudStatus(true, 'Đang mở ca · Cloud');
+            removeUnsyncedOrderId(orderObj.id);
             console.log('HanKafe: Đã đẩy đơn hàng lên Supabase ID:', orderObj.id);
         }
     } catch (e) {
         console.warn('Lỗi mạng khi đồng bộ đơn hàng:', e);
     }
 }
+
+// QUẢN LÝ ĐƠN CHƯA ĐỒNG BỘ (OFFLINE CHƯA LÊN CLOUD)
+function getUnsyncedOrderIds() {
+    try {
+        const list = JSON.parse(localStorage.getItem('POS_UNSYNCED_ORDERS') || '[]');
+        return new Set(list.map(String));
+    } catch (e) {
+        return new Set();
+    }
+}
+
+window.addUnsyncedOrderId = function (id) {
+    try {
+        const list = JSON.parse(localStorage.getItem('POS_UNSYNCED_ORDERS') || '[]');
+        const strId = String(id);
+        if (!list.includes(strId)) {
+            list.push(strId);
+            localStorage.setItem('POS_UNSYNCED_ORDERS', JSON.stringify(list));
+        }
+    } catch (e) {}
+};
+
+window.removeUnsyncedOrderId = function (id) {
+    try {
+        let list = JSON.parse(localStorage.getItem('POS_UNSYNCED_ORDERS') || '[]');
+        const strId = String(id);
+        list = list.filter(item => item !== strId);
+        localStorage.setItem('POS_UNSYNCED_ORDERS', JSON.stringify(list));
+    } catch (e) {}
+};
 
 // QUẢN LÝ DANH SÁCH ĐƠN ĐÃ HỦY (TOMBSTONE TRÁNH BỊ CLOUD KÉO LẠI)
 function getDeletedOrderIds() {
@@ -311,62 +342,52 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
         migratedGross: true
     };
 
-    const deletedIds = getDeletedOrderIds();
     const orderMap = new Map();
+    const unsyncedIds = getUnsyncedOrderIds();
 
-    // 1. Nạp các đơn hiện có trong local (loại bỏ tuyệt đối các đơn đã bị hủy)
+    // 1. Chỉ giữ lại những đơn tạo lúc offline chưa kịp đẩy lên Cloud
     if (Array.isArray(report.orders)) {
         for (const o of report.orders) {
             const idStr = String(o.id);
-            if (!deletedIds.has(idStr)) {
+            if (unsyncedIds.has(idStr)) {
                 orderMap.set(idStr, o);
             }
         }
     }
 
-    // 2. Ghép các đơn từ cloud (bỏ qua các đơn đã nằm trong danh sách đã hủy)
-    for (const co of cloudOrders) {
-        const idStr = String(co.id);
-        if (deletedIds.has(idStr)) {
-            // Đảm bảo đơn đã bị hủy được xóa triệt để khỏi Cloud nếu còn sót
-            if (supabaseClient) {
-                supabaseClient.from('orders').delete().eq('id', co.id);
-            }
-            continue;
+    // 2. Toàn bộ đơn hàng trên Cloud là chuẩn xác tuyệt đối (Source of Truth)
+    if (Array.isArray(cloudOrders)) {
+        for (const co of cloudOrders) {
+            const idStr = String(co.id);
+            const parsedItems = (typeof co.items === 'string') ? JSON.parse(co.items) : (co.items || []);
+            orderMap.set(idStr, {
+                id: isNaN(Number(co.id)) ? co.id : Number(co.id),
+                time: co.order_time || (co.created_at ? new Date(co.created_at).toLocaleTimeString('vi-VN') : '00:00:00'),
+                total: Number(co.total) || 0,
+                paymentMethod: co.payment_method || 'Tiền mặt',
+                items: parsedItems,
+                isExpense: false,
+                createdAt: co.created_at || new Date().toISOString()
+            });
+            // Đã có trên Cloud -> Xóa khỏi danh sách unsynced
+            removeUnsyncedOrderId(idStr);
         }
-
-        const existing = orderMap.get(idStr);
-        const parsedItems = (typeof co.items === 'string') ? JSON.parse(co.items) : (co.items || []);
-        orderMap.set(idStr, {
-            id: isNaN(Number(co.id)) ? co.id : Number(co.id),
-            time: co.order_time || (co.created_at ? new Date(co.created_at).toLocaleTimeString('vi-VN') : '00:00:00'),
-            total: Number(co.total) || 0,
-            paymentMethod: co.payment_method || (existing && existing.paymentMethod) || 'Tiền mặt',
-            items: parsedItems,
-            isExpense: false,
-            createdAt: co.created_at || (existing && existing.createdAt) || new Date().toISOString()
-        });
     }
 
-    // 3. Ghép các chi tiêu từ cloud (bỏ qua các chi tiêu đã bị hủy)
-    for (const ce of cloudExpenses) {
-        const idStr = String(ce.id);
-        if (deletedIds.has(idStr)) {
-            if (supabaseClient) {
-                supabaseClient.from('expenses').delete().eq('id', ce.id);
-            }
-            continue;
+    // 3. Toàn bộ chi tiêu trên Cloud là chuẩn xác
+    if (Array.isArray(cloudExpenses)) {
+        for (const ce of cloudExpenses) {
+            const idStr = String(ce.id);
+            orderMap.set(idStr, {
+                id: isNaN(Number(ce.id)) ? ce.id : Number(ce.id),
+                time: ce.created_at ? new Date(ce.created_at).toLocaleTimeString('vi-VN') : '00:00:00',
+                total: Number(ce.amount) || 0,
+                desc: ce.description || 'Chi tiêu',
+                isExpense: true,
+                createdAt: ce.created_at || new Date().toISOString()
+            });
+            removeUnsyncedOrderId(idStr);
         }
-
-        const existing = orderMap.get(idStr);
-        orderMap.set(idStr, {
-            id: isNaN(Number(ce.id)) ? ce.id : Number(ce.id),
-            time: existing ? existing.time : (ce.created_at ? new Date(ce.created_at).toLocaleTimeString('vi-VN') : '00:00:00'),
-            total: Number(ce.amount) || 0,
-            desc: ce.description || 'Chi tiêu',
-            isExpense: true,
-            createdAt: ce.created_at || (existing && existing.createdAt) || new Date().toISOString()
-        });
     }
 
     // 4. Sắp xếp đơn mới nhất lên đầu
