@@ -896,6 +896,7 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
 
         if (btn.dataset.target === 'tab-inventory' || btn.dataset.target === 'tab-reports' || btn.dataset.target === 'tab-orders') {
             renderInventory();
+            if (typeof pullCloudData === 'function') pullCloudData(true);
         }
         if (btn.dataset.target === 'tab-settings') {
             renderMenuManageCatFilter();

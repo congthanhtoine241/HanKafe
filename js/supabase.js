@@ -1,5 +1,5 @@
 // ==========================================================================
-// HANKAFE - SUPABASE CLOUD SYNC MODULE (OFFLINE-FIRST HYBRID)
+// HANKAFE - SUPABASE CLOUD SYNC & REALTIME MODULE (TWO-WAY OFFLINE-FIRST)
 // ==========================================================================
 
 const SUPABASE_URL = (typeof SUPABASE_CONFIG !== 'undefined' && SUPABASE_CONFIG.url)
@@ -12,15 +12,17 @@ const SUPABASE_KEY = (typeof SUPABASE_CONFIG !== 'undefined' && SUPABASE_CONFIG.
 
 let supabaseClient = null;
 let isCloudConnected = false;
+let realtimeChannel = null;
+let isSyncing = false;
 
 try {
     if (typeof supabase !== 'undefined' && supabase.createClient && SUPABASE_URL && SUPABASE_KEY) {
         supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
         isCloudConnected = true;
-        console.log('HanKafe: Supabase client initialized successfully.');
+        console.log('HanKafe: Supabase client initialized.');
     }
 } catch (e) {
-    console.warn('HanKafe: Supabase initialization error:', e);
+    console.warn('HanKafe: Supabase client init error:', e);
 }
 
 // CẬP NHẬT TRẠNG THÁI CLOUD TRÊN HEADER & CÀI ĐẶT
@@ -48,26 +50,44 @@ function updateCloudStatus(connected, text) {
             cloudStatusText.textContent = text || 'Đã kết nối mây Supabase';
         } else {
             cloudStatusDot.style.background = '#eab308';
-            cloudStatusText.textContent = text || 'Đang hoạt động offline trên máy';
+            cloudStatusText.textContent = text || 'Đang hoạt động offline';
         }
     }
 }
 
-// ĐỒNG BỘ ĐƠN HÀNG LÊN CLOUD
+// ==========================================================================
+// 1. ĐẨY DỮ LIỆU LÊN CLOUD (PUSH)
+// ==========================================================================
+
+// ĐỒNG BỘ ĐƠN HÀNG LÊN CLOUD (TỰ HỒI PHỤC NẾU THIẾU CỘT PAYMENT_METHOD)
 async function syncOrderToCloud(orderObj) {
     if (!supabaseClient || !navigator.onLine) return;
     try {
-        const { error } = await supabaseClient.from('orders').upsert({
-            id: orderObj.id,
+        let payload = {
+            id: String(orderObj.id),
             order_time: orderObj.time,
-            total: orderObj.total,
-            payment_method: orderObj.paymentMethod || 'Tiền mặt',
+            total: Number(orderObj.total),
             items: orderObj.items
-        });
+        };
+        if (orderObj.paymentMethod) {
+            payload.payment_method = orderObj.paymentMethod;
+        }
+
+        let { error } = await supabaseClient.from('orders').upsert(payload);
+
+        // Tự động hồi phục nếu cột payment_method chưa tồn tại trên Supabase
+        if (error && error.message && error.message.toLowerCase().includes('payment_method')) {
+            console.warn('Cột payment_method chưa có trên Supabase, đang lưu đơn không kèm cột này...');
+            delete payload.payment_method;
+            const retry = await supabaseClient.from('orders').upsert(payload);
+            error = retry.error;
+        }
+
         if (error) {
             console.warn('Lỗi đồng bộ đơn hàng Supabase:', error.message);
         } else {
             updateCloudStatus(true, 'Đang mở ca · Cloud');
+            console.log('HanKafe: Đã đẩy đơn hàng lên Supabase ID:', orderObj.id);
         }
     } catch (e) {
         console.warn('Lỗi mạng khi đồng bộ đơn hàng:', e);
@@ -78,7 +98,7 @@ async function syncOrderToCloud(orderObj) {
 async function voidOrderFromCloud(orderId) {
     if (!supabaseClient || !navigator.onLine) return;
     try {
-        const { error } = await supabaseClient.from('orders').delete().eq('id', orderId);
+        const { error } = await supabaseClient.from('orders').delete().eq('id', String(orderId));
         if (error) console.warn('Lỗi xóa đơn Supabase:', error.message);
     } catch (e) {
         console.warn('Lỗi mạng khi xóa đơn:', e);
@@ -90,9 +110,9 @@ async function syncExpenseToCloud(expenseObj) {
     if (!supabaseClient || !navigator.onLine) return;
     try {
         const { error } = await supabaseClient.from('expenses').upsert({
-            id: expenseObj.id,
-            description: expenseObj.desc,
-            amount: expenseObj.total
+            id: String(expenseObj.id),
+            description: expenseObj.desc || 'Chi tiền',
+            amount: Number(expenseObj.total) || 0
         });
         if (error) console.warn('Lỗi đồng bộ chi tiền Supabase:', error.message);
     } catch (e) {
@@ -105,9 +125,9 @@ async function syncInventoryToCloud(kho) {
     if (!supabaseClient || !navigator.onLine) return;
     try {
         const rows = Object.values(kho).map(item => ({
-            id: item.id,
+            id: String(item.id),
             name: item.name,
-            stock: item.stock,
+            stock: Number(item.stock),
             unit: item.unit,
             updated_at: new Date().toISOString()
         }));
@@ -118,20 +138,20 @@ async function syncInventoryToCloud(kho) {
     }
 }
 
-// NÚT ĐỒNG BỘ THỦ CÔNG (ĐỒNG BỘ TOÀN BỘ)
+// NÚT ĐỒNG BỘ TOÀN BỘ DỮ LIỆU LOCAL LÊN CLOUD
 window.syncAllToCloud = async function () {
     if (!supabaseClient) {
-        alert('Chưa thể kết nối tới Supabase! Vui lòng kiểm tra lại mạng.');
+        alert('Chưa cấu hình hoặc không thể kết nối Supabase!');
         return;
     }
-    if (typeof showToast === 'function') showToast('Đang đồng bộ dữ liệu lên Cloud...');
-    
+    if (typeof showToast === 'function') showToast('Đang đẩy dữ liệu lên Cloud...');
+
     try {
-        // 1. Đồng bộ kho
+        // 1. Đẩy kho
         const kho = JSON.parse(localStorage.getItem('POS_KHO')) || {};
         await syncInventoryToCloud(kho);
 
-        // 2. Đồng bộ các đơn hàng hiện có
+        // 2. Đẩy các đơn & chi tiền
         const report = JSON.parse(localStorage.getItem('POS_BAOCAO')) || {};
         if (report.orders && report.orders.length > 0) {
             for (let o of report.orders) {
@@ -143,33 +163,269 @@ window.syncAllToCloud = async function () {
             }
         }
         updateCloudStatus(true, 'Đang mở ca · Cloud');
-        if (typeof showToast === 'function') showToast('Đồng bộ Supabase thành công!');
-        else alert('Đồng bộ Supabase thành công!');
+        if (typeof showToast === 'function') showToast('Đẩy dữ liệu lên Cloud thành công!');
+        else alert('Đẩy dữ liệu lên Cloud thành công!');
     } catch (e) {
-        alert('Lỗi đồng bộ: ' + e.message);
+        alert('Lỗi đẩy dữ liệu: ' + e.message);
     }
 };
 
-// TỰ ĐỘNG KIỂM TRA KẾT NỐI KHI MỞ APP
+// ==========================================================================
+// 2. KÉO DỮ LIỆU TỪ CLOUD VỀ MÁY (PULL & MERGE - THIẾT YẾU CHO NHIỀU MÁY)
+// ==========================================================================
+
+window.pullCloudData = async function (isSilent = false) {
+    if (!supabaseClient || !navigator.onLine || isSyncing) return;
+    isSyncing = true;
+
+    try {
+        if (!isSilent && typeof showToast === 'function') {
+            showToast('Đang tải dữ liệu từ Cloud...');
+        }
+
+        // 1. Tải danh sách đơn hàng
+        const { data: cloudOrders, error: orderErr } = await supabaseClient
+            .from('orders')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(100);
+
+        // 2. Tải danh sách chi tiền
+        const { data: cloudExpenses, error: expErr } = await supabaseClient
+            .from('expenses')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(50);
+
+        // 3. Tải tồn kho
+        const { data: cloudInventory, error: invErr } = await supabaseClient
+            .from('inventory')
+            .select('*');
+
+        if (orderErr) console.warn('Supabase pull orders warning:', orderErr.message);
+        if (expErr) console.warn('Supabase pull expenses warning:', expErr.message);
+        if (invErr) console.warn('Supabase pull inventory warning:', invErr.message);
+
+        // CẬP NHẬT BÁO CÁO & ĐƠN HÀNG LOCAL NẾU CÓ DỮ LIỆU CLOUD
+        if (Array.isArray(cloudOrders) || Array.isArray(cloudExpenses)) {
+            reconcileLocalReport(cloudOrders || [], cloudExpenses || []);
+        }
+
+        // CẬP NHẬT TỒN KHO NẾU CÓ DỮ LIỆU CLOUD
+        if (Array.isArray(cloudInventory) && cloudInventory.length > 0) {
+            let localKho = JSON.parse(localStorage.getItem('POS_KHO')) || {};
+            cloudInventory.forEach(item => {
+                if (localKho[item.id]) {
+                    localKho[item.id].stock = Number(item.stock);
+                } else {
+                    localKho[item.id] = {
+                        id: item.id,
+                        name: item.name,
+                        stock: Number(item.stock),
+                        unit: item.unit
+                    };
+                }
+            });
+            localStorage.setItem('POS_KHO', JSON.stringify(localKho));
+            if (typeof khoHienTai !== 'undefined') {
+                Object.assign(khoHienTai, localKho);
+            }
+        }
+
+        // Cập nhật giao diện lập tức
+        if (typeof renderInventory === 'function') renderInventory();
+        if (typeof renderMenu === 'function') renderMenu();
+
+        updateCloudStatus(true, 'Đang mở ca · Cloud');
+
+        const lastSyncEl = document.getElementById('cloud-last-sync');
+        if (lastSyncEl) {
+            lastSyncEl.textContent = `Lần đồng bộ gần nhất: ${new Date().toLocaleTimeString('vi-VN')}`;
+        }
+
+        if (!isSilent && typeof showToast === 'function') {
+            showToast('Đồng bộ dữ liệu Cloud thành công!');
+        }
+    } catch (e) {
+        console.warn('Lỗi khi kéo dữ liệu Cloud:', e);
+        if (!isSilent) alert('Lỗi tải dữ liệu Cloud: ' + e.message);
+    } finally {
+        isSyncing = false;
+    }
+};
+
+// HÀM HỢP NHẤT VÀ TÍNH TOÁN LẠI BÁO CÁO DỰA TRÊN CLOUD & LOCAL
+function reconcileLocalReport(cloudOrders, cloudExpenses) {
+    let report = JSON.parse(localStorage.getItem('POS_BAOCAO')) || {
+        tongThu: 0,
+        tongLy: 0,
+        tongChi: 0,
+        tongTienMat: 0,
+        tongChuyenKhoan: 0,
+        tongNo: 0,
+        chiTietBan: {},
+        orders: [],
+        migratedGross: true
+    };
+
+    const orderMap = new Map();
+
+    // 1. Nạp các đơn hiện có trong local
+    if (Array.isArray(report.orders)) {
+        for (const o of report.orders) {
+            orderMap.set(String(o.id), o);
+        }
+    }
+
+    // 2. Ghép các đơn từ cloud
+    for (const co of cloudOrders) {
+        const idStr = String(co.id);
+        const existing = orderMap.get(idStr);
+        const parsedItems = (typeof co.items === 'string') ? JSON.parse(co.items) : (co.items || []);
+        orderMap.set(idStr, {
+            id: isNaN(Number(co.id)) ? co.id : Number(co.id),
+            time: co.order_time || (co.created_at ? new Date(co.created_at).toLocaleTimeString('vi-VN') : '00:00:00'),
+            total: Number(co.total) || 0,
+            paymentMethod: co.payment_method || (existing && existing.paymentMethod) || 'Tiền mặt',
+            items: parsedItems,
+            isExpense: false,
+            createdAt: co.created_at || (existing && existing.createdAt) || new Date().toISOString()
+        });
+    }
+
+    // 3. Ghép các chi tiêu từ cloud
+    for (const ce of cloudExpenses) {
+        const idStr = String(ce.id);
+        const existing = orderMap.get(idStr);
+        orderMap.set(idStr, {
+            id: isNaN(Number(ce.id)) ? ce.id : Number(ce.id),
+            time: existing ? existing.time : (ce.created_at ? new Date(ce.created_at).toLocaleTimeString('vi-VN') : '00:00:00'),
+            total: Number(ce.amount) || 0,
+            desc: ce.description || 'Chi tiêu',
+            isExpense: true,
+            createdAt: ce.created_at || (existing && existing.createdAt) || new Date().toISOString()
+        });
+    }
+
+    // 4. Sắp xếp đơn mới nhất lên đầu
+    const mergedList = Array.from(orderMap.values()).sort((a, b) => {
+        const idA = Number(a.id) || 0;
+        const idB = Number(b.id) || 0;
+        if (idA && idB) return idB - idA;
+        return (new Date(b.createdAt || 0)) - (new Date(a.createdAt || 0));
+    });
+
+    // 5. Tính toán lại tổng thu, tổng ly, tổng chi và từng hình thức thanh toán
+    let tongThu = 0;
+    let tongLy = 0;
+    let tongChi = 0;
+    let tongTienMat = 0;
+    let tongChuyenKhoan = 0;
+    let tongNo = 0;
+    let chiTietBan = {};
+
+    for (const o of mergedList) {
+        if (o.isExpense) {
+            tongChi += (o.total || 0);
+        } else {
+            tongThu += (o.total || 0);
+            const pMethod = o.paymentMethod || 'Tiền mặt';
+            if (pMethod === 'Chuyển khoản') tongChuyenKhoan += (o.total || 0);
+            else if (pMethod === 'Nợ') tongNo += (o.total || 0);
+            else tongTienMat += (o.total || 0);
+
+            if (Array.isArray(o.items)) {
+                for (const it of o.items) {
+                    const qty = Number(it.qty) || 1;
+                    tongLy += qty;
+                    const name = (it.item && it.item.name) ? it.item.name : 'Món khác';
+                    const size = it.size || 'L';
+                    const key = `${name} (${size})`;
+                    chiTietBan[key] = (chiTietBan[key] || 0) + qty;
+                }
+            }
+        }
+    }
+
+    report.tongThu = tongThu;
+    report.tongLy = tongLy;
+    report.tongChi = tongChi;
+    report.tongTienMat = tongTienMat;
+    report.tongChuyenKhoan = tongChuyenKhoan;
+    report.tongNo = tongNo;
+    report.chiTietBan = chiTietBan;
+    report.orders = mergedList.slice(0, 100);
+
+    localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
+}
+
+// ==========================================================================
+// 3. REALTIME SYNC (KẾT NỐI TỨC THÌ GIỮA ĐIỆN THOẠI & LAPTOP)
+// ==========================================================================
+
+function initRealtimeSync() {
+    if (!supabaseClient || realtimeChannel) return;
+    try {
+        realtimeChannel = supabaseClient.channel('pos-realtime-channel')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, payload => {
+                console.log('Realtime đơn hàng thay đổi:', payload);
+                pullCloudData(true);
+                if (payload.eventType === 'INSERT' && typeof showToast === 'function') {
+                    const totalVal = payload.new && payload.new.total ? Number(payload.new.total).toLocaleString('vi-VN') + 'đ' : '';
+                    showToast(`🔔 Có đơn hàng mới: ${totalVal}`);
+                }
+            })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, payload => {
+                console.log('Realtime tồn kho thay đổi:', payload);
+                pullCloudData(true);
+            })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, payload => {
+                console.log('Realtime chi tiền thay đổi:', payload);
+                pullCloudData(true);
+            })
+            .subscribe((status) => {
+                if (status === 'SUBSCRIBED') {
+                    console.log('Supabase Realtime kết nối thành công.');
+                    const lastSyncEl = document.getElementById('cloud-last-sync');
+                    if (lastSyncEl) lastSyncEl.textContent = '🟢 Kết nối Realtime đang hoạt động trực tiếp';
+                }
+            });
+    } catch (e) {
+        console.warn('Realtime sync init warning:', e);
+    }
+}
+
+// TỰ ĐỘNG KÍCH HOẠT ĐỒNG BỘ
 window.addEventListener('load', async () => {
     if (!navigator.onLine) {
         updateCloudStatus(false, 'Đang mở ca · Offline');
         return;
     }
     if (supabaseClient) {
-        try {
-            const { error } = await supabaseClient.from('inventory').select('id').limit(1);
-            if (!error) {
-                updateCloudStatus(true, 'Đang mở ca · Cloud');
-            } else {
-                console.warn('Supabase ping info:', error.message);
-                updateCloudStatus(true, 'Đang mở ca · Cloud');
-            }
-        } catch (e) {
-            updateCloudStatus(false, 'Đang mở ca · Offline');
-        }
+        await pullCloudData(true);
+        initRealtimeSync();
     }
 });
 
-window.addEventListener('online', () => updateCloudStatus(true, 'Đang mở ca · Cloud'));
+// Kéo dữ liệu khi quay lại tab trình duyệt hoặc mở lại màn hình
+window.addEventListener('focus', () => {
+    if (supabaseClient && navigator.onLine) {
+        pullCloudData(true);
+    }
+});
+
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && supabaseClient && navigator.onLine) {
+        pullCloudData(true);
+    }
+});
+
+window.addEventListener('online', () => {
+    updateCloudStatus(true, 'Đang mở ca · Cloud');
+    if (supabaseClient) {
+        pullCloudData(true);
+        initRealtimeSync();
+    }
+});
+
 window.addEventListener('offline', () => updateCloudStatus(false, 'Đang mở ca · Offline'));

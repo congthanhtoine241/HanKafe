@@ -232,8 +232,8 @@
             <!-- ==================== QUẢN LÝ MENU & GIÁ BÁN ==================== -->
             <div class="section-header">
                 <h2>🏷️ Quản Lý Menu &amp; Giá Bán</h2>
-                <div style="display:flex;gap:8px;align-items:center;">
-                    <button id="open-add-item-btn" class="btn-primary" style="padding:7px 12px;font-size:0.82rem;display:flex;align-items:center;gap:6px;">
+                <div class="section-actions">
+                    <button id="open-add-item-btn" class="btn-primary btn-sm-action">
                         <i class="fas fa-plus"></i> Thêm món
                     </button>
                     <button class="collapse-btn" onclick="toggleSection('menu-manager-wrap', this)"><i class="fas fa-chevron-up"></i></button>
@@ -289,17 +289,25 @@
                 <h2>☁️ Cơ Sở Dữ Liệu Cloud (Supabase)</h2>
             </div>
             <div class="settings-card" style="padding:14px;margin-bottom:15px;">
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
                     <div style="display:flex;align-items:center;gap:10px;">
                         <span id="cloud-status-dot" style="width:10px;height:10px;border-radius:50%;background:#16a34a;display:inline-block;"></span>
                         <span id="cloud-status-text" style="font-weight:600;font-size:0.9rem;color:var(--coffee-900);">Đã kết nối mây Supabase</span>
                     </div>
                     <span style="font-size:0.75rem;color:var(--text-muted);background:var(--bg-muted);padding:3px 8px;border-radius:99px;border:1px solid var(--border-color);">cyoiuzdqnxnrwgbaoakn</span>
                 </div>
-                <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:12px;">Dữ liệu đơn hàng và tồn kho được tự động đồng bộ lên máy chủ Supabase khi có mạng. Bạn cũng có thể bấm đồng bộ thủ công bên dưới.</p>
-                <button type="button" onclick="syncAllToCloud()" class="btn-primary full-width" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:11px;">
-                    <i class="fas fa-rotate"></i> Đồng Bộ Toàn Bộ Lên Cloud Ngay
-                </button>
+                <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:12px;line-height:1.4;">Dữ liệu đơn hàng và tồn kho tự động đồng bộ 2 chiều thời gian thực giữa Điện Thoại và Laptop.</p>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                    <button type="button" onclick="pullCloudData(false)" class="btn-secondary" style="display:flex;align-items:center;justify-content:center;gap:6px;padding:10px;font-size:0.82rem;">
+                        <i class="fas fa-cloud-arrow-down"></i> Tải Về Từ Cloud
+                    </button>
+                    <button type="button" onclick="syncAllToCloud()" class="btn-primary" style="display:flex;align-items:center;justify-content:center;gap:6px;padding:10px;font-size:0.82rem;">
+                        <i class="fas fa-cloud-arrow-up"></i> Đẩy Lên Cloud
+                    </button>
+                </div>
+                <div id="cloud-last-sync" style="font-size:0.73rem;color:var(--text-muted);margin-top:8px;text-align:center;">
+                    Đồng bộ thời gian thực (Realtime) đang bật
+                </div>
             </div>
 
             <!-- CÀI ĐẶT ỨNG DỤNG (PWA) -->
