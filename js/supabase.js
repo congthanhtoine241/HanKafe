@@ -94,16 +94,59 @@ async function syncOrderToCloud(orderObj) {
     }
 }
 
-// HỦY ĐƠN TRÊN CLOUD
-async function voidOrderFromCloud(orderId) {
-    if (!supabaseClient || !navigator.onLine) return;
+// QUẢN LÝ DANH SÁCH ĐƠN ĐÃ HỦY (TOMBSTONE TRÁNH BỊ CLOUD KÉO LẠI)
+function getDeletedOrderIds() {
     try {
-        const { error } = await supabaseClient.from('orders').delete().eq('id', String(orderId));
-        if (error) console.warn('Lỗi xóa đơn Supabase:', error.message);
+        const list = JSON.parse(localStorage.getItem('POS_DELETED_ORDERS') || '[]');
+        return new Set(list.map(String));
     } catch (e) {
-        console.warn('Lỗi mạng khi xóa đơn:', e);
+        return new Set();
     }
 }
+
+window.addDeletedOrderId = function (id) {
+    try {
+        const list = JSON.parse(localStorage.getItem('POS_DELETED_ORDERS') || '[]');
+        const strId = String(id);
+        if (!list.includes(strId)) {
+            list.push(strId);
+            localStorage.setItem('POS_DELETED_ORDERS', JSON.stringify(list.slice(-200)));
+        }
+    } catch (e) {}
+};
+
+// HỦY ĐƠN TRÊN CLOUD (HỖ TRỢ CẢ ORDERS VÀ EXPENSES, KIỂU DỮ LIỆU INT8 VÀ TEXT)
+window.voidOrderFromCloud = async function (orderId, isExpense = false) {
+    if (typeof addDeletedOrderId === 'function') {
+        addDeletedOrderId(orderId);
+    }
+    if (!supabaseClient || !navigator.onLine) return { success: true };
+
+    const targetTable = isExpense ? 'expenses' : 'orders';
+    const numId = Number(orderId);
+    const safeId = isNaN(numId) ? String(orderId) : numId;
+
+    try {
+        let { error } = await supabaseClient.from(targetTable).delete().eq('id', safeId);
+        // Nếu thất bại do kiểu dữ liệu, thử lại dạng chuỗi / số đảo ngược
+        if (error) {
+            const altId = isNaN(numId) ? numId : String(orderId);
+            const retry = await supabaseClient.from(targetTable).delete().eq('id', altId);
+            error = retry.error;
+        }
+
+        if (error) {
+            console.warn(`Lỗi xóa đơn Supabase (${targetTable}):`, error.message);
+            return { success: false, error };
+        } else {
+            console.log(`HanKafe: Đã xóa thành công ${targetTable} ID:`, orderId);
+            return { success: true };
+        }
+    } catch (e) {
+        console.warn('Lỗi mạng khi xóa đơn:', e);
+        return { success: false, error: e };
+    }
+};
 
 // ĐỒNG BỘ CHI TIỀN LÊN CLOUD
 async function syncExpenseToCloud(expenseObj) {
@@ -268,18 +311,30 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
         migratedGross: true
     };
 
+    const deletedIds = getDeletedOrderIds();
     const orderMap = new Map();
 
-    // 1. Nạp các đơn hiện có trong local
+    // 1. Nạp các đơn hiện có trong local (loại bỏ tuyệt đối các đơn đã bị hủy)
     if (Array.isArray(report.orders)) {
         for (const o of report.orders) {
-            orderMap.set(String(o.id), o);
+            const idStr = String(o.id);
+            if (!deletedIds.has(idStr)) {
+                orderMap.set(idStr, o);
+            }
         }
     }
 
-    // 2. Ghép các đơn từ cloud
+    // 2. Ghép các đơn từ cloud (bỏ qua các đơn đã nằm trong danh sách đã hủy)
     for (const co of cloudOrders) {
         const idStr = String(co.id);
+        if (deletedIds.has(idStr)) {
+            // Đảm bảo đơn đã bị hủy được xóa triệt để khỏi Cloud nếu còn sót
+            if (supabaseClient) {
+                supabaseClient.from('orders').delete().eq('id', co.id);
+            }
+            continue;
+        }
+
         const existing = orderMap.get(idStr);
         const parsedItems = (typeof co.items === 'string') ? JSON.parse(co.items) : (co.items || []);
         orderMap.set(idStr, {
@@ -293,9 +348,16 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
         });
     }
 
-    // 3. Ghép các chi tiêu từ cloud
+    // 3. Ghép các chi tiêu từ cloud (bỏ qua các chi tiêu đã bị hủy)
     for (const ce of cloudExpenses) {
         const idStr = String(ce.id);
+        if (deletedIds.has(idStr)) {
+            if (supabaseClient) {
+                supabaseClient.from('expenses').delete().eq('id', ce.id);
+            }
+            continue;
+        }
+
         const existing = orderMap.get(idStr);
         orderMap.set(idStr, {
             id: isNaN(Number(ce.id)) ? ce.id : Number(ce.id),

@@ -1265,12 +1265,12 @@ renderMenu();
 renderCart();
 
 // VOID ORDER
-window.voidOrder = function (orderId) {
+window.voidOrder = async function (orderId) {
     if (!confirm('Bạn có chắc chắn muốn hủy giao dịch này?')) return;
 
-    let report = JSON.parse(localStorage.getItem('POS_BAOCAO'));
+    let report = JSON.parse(localStorage.getItem('POS_BAOCAO')) || {};
     let orders = report.orders || [];
-    const orderIndex = orders.findIndex(o => o.id === orderId);
+    const orderIndex = orders.findIndex(o => String(o.id) === String(orderId));
     if (orderIndex === -1) return alert('Không tìm thấy giao dịch!');
 
     const order = orders[orderIndex];
@@ -1290,23 +1290,23 @@ window.voidOrder = function (orderId) {
             report.tongTienMat = Math.max(0, (report.tongTienMat || 0) - order.total);
         }
 
-        let totalCups = order.items.reduce((sum, item) => sum + item.qty, 0);
+        let totalCups = (order.items || []).reduce((sum, item) => sum + item.qty, 0);
         report.tongLy -= totalCups;
         if (report.tongLy < 0) report.tongLy = 0;
 
-        order.items.forEach(item => {
+        (order.items || []).forEach(item => {
             let key = `${item.item.name} - Size ${item.size}`;
             if (item.addonText) key += ` (+ ${item.addonText})`;
             if (item.note && item.note.trim() !== '') key += ` (Ghi chú: ${item.note.trim()})`;
 
-            if (report.chiTietBan[key]) {
+            if (report.chiTietBan && report.chiTietBan[key]) {
                 report.chiTietBan[key] -= item.qty;
                 if (report.chiTietBan[key] <= 0) delete report.chiTietBan[key];
             }
         });
 
-        let currentActualStock = JSON.parse(localStorage.getItem('POS_KHO'));
-        order.items.forEach(item => {
+        let currentActualStock = JSON.parse(localStorage.getItem('POS_KHO')) || {};
+        (order.items || []).forEach(item => {
             const recipe = item.recipe;
             for (let nl in recipe) {
                 if (currentActualStock[nl]) {
@@ -1318,23 +1318,33 @@ window.voidOrder = function (orderId) {
         khoHienTai = currentActualStock;
     }
 
+    // Đánh dấu đã hủy để ngăn tuyệt đối việc Cloud kéo lại
+    if (typeof addDeletedOrderId === 'function') {
+        addDeletedOrderId(orderId);
+    }
+
     orders.splice(orderIndex, 1);
     report.orders = orders;
 
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
 
-    // Đồng bộ hủy đơn và kho lên Cloud
-    if (typeof voidOrderFromCloud === 'function') {
-        voidOrderFromCloud(orderId);
-    }
-    if (typeof syncInventoryToCloud === 'function') {
-        syncInventoryToCloud(khoHienTai);
-    }
-
     updateVirtualStock();
     renderInventory();
-    alert('Hủy giao dịch thành công!');
-}
+
+    // Đồng bộ hủy đơn và kho lên Cloud
+    if (typeof voidOrderFromCloud === 'function') {
+        await voidOrderFromCloud(orderId, order.isExpense);
+    }
+    if (typeof syncInventoryToCloud === 'function') {
+        await syncInventoryToCloud(khoHienTai);
+    }
+
+    if (typeof showToast === 'function') {
+        showToast('Hủy giao dịch thành công!');
+    } else {
+        alert('Hủy giao dịch thành công!');
+    }
+};
 
 // WAKE LOCK API
 let wakeLock = null;
