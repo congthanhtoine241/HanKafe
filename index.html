@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Han.Kafé POS</title>
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -197,8 +197,13 @@
             </div>
 
             <div class="section-header mt-20">
-                <h2>📅 Báo Cáo Tháng (Tự reset ngày 2)</h2>
-                <button class="collapse-btn" onclick="toggleSection('monthly-report-section', this)"><i class="fas fa-chevron-up"></i></button>
+                <h2>📅 Báo Cáo Tháng (Tự reset ngày 1)</h2>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <button type="button" id="reset-monthly-report-btn" onclick="resetMonthlyReport()" class="btn-secondary" style="padding:5px 10px;font-size:0.78rem;min-height:32px;color:var(--danger);border-color:var(--danger-border);background:var(--danger-bg);">
+                        <i class="fas fa-trash-can"></i> Xóa tháng
+                    </button>
+                    <button class="collapse-btn" onclick="toggleSection('monthly-report-section', this)"><i class="fas fa-chevron-up"></i></button>
+                </div>
             </div>
             <div id="monthly-report-section">
                 <div class="dashboard-cards" style="margin-bottom:10px;">
@@ -307,6 +312,11 @@
                 </div>
                 <div id="cloud-last-sync" style="font-size:0.73rem;color:var(--text-muted);margin-top:8px;text-align:center;">
                     Đồng bộ thời gian thực (Realtime) đang bật
+                </div>
+                <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-color);">
+                    <button type="button" id="export-backup-btn" onclick="exportPOSData()" class="btn-secondary full-width" style="display:flex;align-items:center;justify-content:center;gap:6px;padding:9px;font-size:0.82rem;">
+                        <i class="fas fa-file-export"></i> Xuất File Sao Lưu Dữ Liệu (JSON)
+                    </button>
                 </div>
             </div>
 

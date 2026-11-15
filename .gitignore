@@ -19,6 +19,7 @@ $RECYCLE.BIN/
 .env
 .env.local
 .env.*.local
+js/config.js
 
 # Logs & Temporary Files
 *.log

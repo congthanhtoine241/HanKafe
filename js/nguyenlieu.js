@@ -65,6 +65,6 @@ const ADDONS = {
         { id: 'nl_kemmuoi', name: 'Kem muối', price: 5000, qty: 30 },
         { id: 'nl_kemdeo', name: 'Kem dẻo', price: 5000, qty: 30 },
         { id: 'nl_thachdua', name: 'Thạch dừa', price: 5000, qty: 30 },
-        { id: 'nl_luu', name: 'Hạt lựu', price: 5000, qty: 30 }
+        { id: 'nl_hatluu', name: 'Hạt lựu', price: 5000, qty: 30 }
     ]
 };

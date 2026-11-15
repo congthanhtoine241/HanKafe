@@ -141,9 +141,47 @@ window.addDeletedOrderId = function (id) {
         const strId = String(id);
         if (!list.includes(strId)) {
             list.push(strId);
-            localStorage.setItem('POS_DELETED_ORDERS', JSON.stringify(list.slice(-200)));
+            localStorage.setItem('POS_DELETED_ORDERS', JSON.stringify(list.slice(-300)));
         }
     } catch (e) {}
+};
+
+// MỐC THỜI GIAN MỞ CA HIỆN TẠI (TRÁNH KÉO ĐƠN CA CŨ ĐÃ CHỐT VỀ LẠI CA MỚI)
+function getShiftStartTime() {
+    const val = Number(localStorage.getItem('POS_SHIFT_START_TIME') || '0');
+    return isNaN(val) ? 0 : val;
+}
+
+window.markShiftClosedNow = async function (ordersToClear = []) {
+    const nowTs = Date.now();
+    localStorage.setItem('POS_SHIFT_START_TIME', String(nowTs));
+    if (Array.isArray(ordersToClear)) {
+        ordersToClear.forEach(o => {
+            if (o && o.id) addDeletedOrderId(o.id);
+        });
+    }
+    // Dọn dẹp các đơn & chi tiêu của ca đã chốt trên Supabase để Cloud luôn sạch cho ca mới
+    if (supabaseClient && navigator.onLine && Array.isArray(ordersToClear) && ordersToClear.length > 0) {
+        for (const o of ordersToClear) {
+            if (o && o.id) {
+                await voidOrderFromCloud(o.id, !!o.isExpense);
+            }
+        }
+    }
+};
+
+// CHUẨN HÓA KHÓA CHI TIẾT BÁN ĐỒNG NHẤT GIỮA LOCAL VÀ CLOUD
+window.buildSalesDetailKey = function (it) {
+    const name = (it.item && it.item.name) ? it.item.name : (it.name || 'Món khác');
+    const size = it.size || 'L';
+    let key = `${name} - Size ${size}`;
+    if (it.addonText) {
+        key += ` (+ ${it.addonText})`;
+    }
+    if (it.note && it.note.trim() !== '') {
+        key += ` (Ghi chú: ${it.note.trim()})`;
+    }
+    return key;
 };
 
 // HỦY ĐƠN TRÊN CLOUD (HỖ TRỢ CẢ ORDERS VÀ EXPENSES, KIỂU DỮ LIỆU INT8 VÀ TEXT)
@@ -344,11 +382,16 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
 
     const orderMap = new Map();
     const unsyncedIds = getUnsyncedOrderIds();
+    const deletedIds = getDeletedOrderIds();
+    const shiftStartTs = getShiftStartTime();
 
-    // 1. Chỉ giữ lại những đơn tạo lúc offline chưa kịp đẩy lên Cloud
+    // 1. Chỉ giữ lại những đơn tạo lúc offline chưa kịp đẩy lên Cloud (và chưa bị xóa / thuộc ca hiện tại)
     if (Array.isArray(report.orders)) {
         for (const o of report.orders) {
             const idStr = String(o.id);
+            if (deletedIds.has(idStr)) continue;
+            const orderTs = Number(o.id) || (o.createdAt ? new Date(o.createdAt).getTime() : 0);
+            if (shiftStartTs > 0 && orderTs > 0 && orderTs < shiftStartTs) continue;
             if (unsyncedIds.has(idStr)) {
                 orderMap.set(idStr, o);
             }
@@ -359,6 +402,10 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
     if (Array.isArray(cloudOrders)) {
         for (const co of cloudOrders) {
             const idStr = String(co.id);
+            if (deletedIds.has(idStr)) continue;
+            const coTs = Number(co.id) || (co.created_at ? new Date(co.created_at).getTime() : 0);
+            if (shiftStartTs > 0 && coTs > 0 && coTs < shiftStartTs) continue;
+
             const parsedItems = (typeof co.items === 'string') ? JSON.parse(co.items) : (co.items || []);
             orderMap.set(idStr, {
                 id: isNaN(Number(co.id)) ? co.id : Number(co.id),
@@ -378,6 +425,10 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
     if (Array.isArray(cloudExpenses)) {
         for (const ce of cloudExpenses) {
             const idStr = String(ce.id);
+            if (deletedIds.has(idStr)) continue;
+            const ceTs = Number(ce.id) || (ce.created_at ? new Date(ce.created_at).getTime() : 0);
+            if (shiftStartTs > 0 && ceTs > 0 && ceTs < shiftStartTs) continue;
+
             orderMap.set(idStr, {
                 id: isNaN(Number(ce.id)) ? ce.id : Number(ce.id),
                 time: ce.created_at ? new Date(ce.created_at).toLocaleTimeString('vi-VN') : '00:00:00',
@@ -421,9 +472,7 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
                 for (const it of o.items) {
                     const qty = Number(it.qty) || 1;
                     tongLy += qty;
-                    const name = (it.item && it.item.name) ? it.item.name : 'Món khác';
-                    const size = it.size || 'L';
-                    const key = `${name} (${size})`;
+                    const key = window.buildSalesDetailKey ? window.buildSalesDetailKey(it) : `${(it.item && it.item.name) ? it.item.name : 'Món khác'} - Size ${it.size || 'L'}`;
                     chiTietBan[key] = (chiTietBan[key] || 0) + qty;
                 }
             }
@@ -478,6 +527,27 @@ function initRealtimeSync() {
     }
 }
 
+// ĐẨY CÁC ĐƠN TẠO LÚC OFFLINE LÊN CLOUD KHI CÓ MẠNG LẠI
+async function flushUnsyncedOrdersToCloud() {
+    if (!supabaseClient || !navigator.onLine) return;
+    const unsyncedIds = getUnsyncedOrderIds();
+    if (unsyncedIds.size === 0) return;
+
+    const report = JSON.parse(localStorage.getItem('POS_BAOCAO')) || {};
+    if (Array.isArray(report.orders)) {
+        for (const o of report.orders) {
+            if (unsyncedIds.has(String(o.id))) {
+                if (o.isExpense) {
+                    await syncExpenseToCloud(o);
+                    removeUnsyncedOrderId(o.id);
+                } else {
+                    await syncOrderToCloud(o);
+                }
+            }
+        }
+    }
+}
+
 // TỰ ĐỘNG KÍCH HOẠT ĐỒNG BỘ
 window.addEventListener('load', async () => {
     if (!navigator.onLine) {
@@ -485,6 +555,7 @@ window.addEventListener('load', async () => {
         return;
     }
     if (supabaseClient) {
+        await flushUnsyncedOrdersToCloud();
         await pullCloudData(true);
         initRealtimeSync();
     }
@@ -503,10 +574,11 @@ document.addEventListener('visibilitychange', () => {
     }
 });
 
-window.addEventListener('online', () => {
+window.addEventListener('online', async () => {
     updateCloudStatus(true, 'Đang mở ca · Cloud');
     if (supabaseClient) {
-        pullCloudData(true);
+        await flushUnsyncedOrdersToCloud();
+        await pullCloudData(true);
         initRealtimeSync();
     }
 });
