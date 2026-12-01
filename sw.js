@@ -1,19 +1,19 @@
 // HanKafe POS Service Worker (Offline First)
-const CACHE_NAME = 'hankafe-cache-v3.2';
+const CACHE_NAME = 'hankafe-cache-v3.3';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './style.css',
-    './style.css?v=2.8',
+    './style.css?v=2.9',
     './js/config.js',
     './js/app.js',
-    './js/app.js?v=2.8',
+    './js/app.js?v=2.9',
     './js/supabase.js',
-    './js/supabase.js?v=2.8',
+    './js/supabase.js?v=2.9',
     './js/menu.js',
-    './js/menu.js?v=2.8',
+    './js/menu.js?v=2.9',
     './js/nguyenlieu.js',
-    './js/nguyenlieu.js?v=2.8',
+    './js/nguyenlieu.js?v=2.9',
     './manifest.json',
     './icons/icon-192.png',
     './icons/icon-512.png',

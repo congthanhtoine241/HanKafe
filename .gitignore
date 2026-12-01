@@ -14,12 +14,12 @@ $RECYCLE.BIN/
 *.sublime-workspace
 *.swp
 *.swo
+TEST_CASES.md
 
 # Environment & Private Config
 .env
 .env.local
 .env.*.local
-js/config.js
 
 # Logs & Temporary Files
 *.log

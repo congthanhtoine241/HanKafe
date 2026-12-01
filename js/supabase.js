@@ -14,6 +14,37 @@ let supabaseClient = null;
 let isCloudConnected = false;
 let realtimeChannel = null;
 let isSyncing = false;
+let pendingPull = false; // F03: Hàng đợi nếu có sự kiện Realtime đến trong lúc đang pullCloudData
+
+// META KEYS TRONG BẢNG INVENTORY ĐỂ ĐỒNG BỘ BÁO CÁO THÁNG (F04) & MENU/CÔNG THỨC (F10)
+const CLOUD_META_HISTORY_ID = '__META_REVENUE_HISTORY__';
+const CLOUD_META_MENU_ID = '__META_MENU_CONFIG__';
+const CLOUD_META_SHIFT_ID = '__META_SHIFT_STATE__';
+
+// HELPER SINH ID DUY NHẤT CHỐNG TRÙNG LẶP CÙNG MILLISECOND (F12)
+let _lastGeneratedTs = 0;
+let _seqCounter = 0;
+window.generateUniqueId = function () {
+    const now = Date.now();
+    if (now === _lastGeneratedTs) {
+        _seqCounter++;
+    } else {
+        _lastGeneratedTs = now;
+        _seqCounter = 0;
+    }
+    return now * 1000 + (_seqCounter % 1000);
+};
+
+// HELPER ĐỊNH DẠNG GIỜ HH:mm ĐỒNG NHẤT GIỮA ĐƠN HÀNG & CHI TIỀN (F07)
+window.formatOrderTimeHHMM = function (dateInput) {
+    try {
+        const d = dateInput ? new Date(dateInput) : new Date();
+        if (isNaN(d.getTime())) return '00:00';
+        return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    } catch (e) {
+        return '00:00';
+    }
+};
 
 try {
     if (typeof supabase !== 'undefined' && supabase.createClient && SUPABASE_URL && SUPABASE_KEY) {
@@ -59,15 +90,60 @@ function updateCloudStatus(connected, text) {
 // 1. ĐẨY DỮ LIỆU LÊN CLOUD (PUSH)
 // ==========================================================================
 
-// ĐỒNG BỘ ĐƠN HÀNG LÊN CLOUD (TỰ HỒI PHỤC NẾU THIẾU CỘT PAYMENT_METHOD)
+// F08 & F12: NHÚNG METADATA (paymentMethod, discountText, discountAmount, originalTotal)
+// VÀO TRONG MẢNG ITEMS ĐỂ DÙ SUPABASE THIẾU CỘT PAYMENT_METHOD VẪN KHÔNG BAO GIỜ MẤT!
+function attachOrderMetaToItems(orderObj) {
+    const rawItems = Array.isArray(orderObj.items) ? orderObj.items : [];
+    return rawItems.map((it, idx) => {
+        const cloned = { ...it };
+        if (idx === 0) {
+            cloned._orderMeta = {
+                paymentMethod: orderObj.paymentMethod || 'Tiền mặt',
+                discountText: orderObj.discountText || '',
+                discountAmount: Number(orderObj.discountAmount) || 0,
+                originalTotal: Number(orderObj.originalTotal) || Number(orderObj.total) || 0,
+                shiftId: getShiftStartTime()
+            };
+        }
+        return cloned;
+    });
+}
+
+function extractOrderMetaFromItems(items, fallbackPaymentMethod) {
+    let paymentMethod = fallbackPaymentMethod || '';
+    let discountText = '';
+    let discountAmount = 0;
+    let originalTotal = 0;
+    let shiftId = 0;
+
+    if (Array.isArray(items) && items.length > 0 && items[0] && items[0]._orderMeta) {
+        const meta = items[0]._orderMeta;
+        if (!paymentMethod && meta.paymentMethod) paymentMethod = meta.paymentMethod;
+        discountText = meta.discountText || '';
+        discountAmount = Number(meta.discountAmount) || 0;
+        originalTotal = Number(meta.originalTotal) || 0;
+        shiftId = Number(meta.shiftId) || 0;
+    }
+
+    return {
+        paymentMethod: paymentMethod || 'Tiền mặt',
+        discountText,
+        discountAmount,
+        originalTotal,
+        shiftId
+    };
+}
+
+// ĐỒNG BỘ ĐƠN HÀNG LÊN CLOUD (TỰ HỒI PHỤC NẾU THIẾU CỘT PAYMENT_METHOD - F08)
 async function syncOrderToCloud(orderObj) {
-    if (!supabaseClient || !navigator.onLine) return;
+    if (!supabaseClient || !navigator.onLine) return false;
     try {
+        const itemsWithMeta = attachOrderMetaToItems(orderObj);
         let payload = {
             id: String(orderObj.id),
             order_time: orderObj.time,
             total: Number(orderObj.total),
-            items: orderObj.items
+            items: itemsWithMeta
         };
         if (orderObj.paymentMethod) {
             payload.payment_method = orderObj.paymentMethod;
@@ -75,9 +151,9 @@ async function syncOrderToCloud(orderObj) {
 
         let { error } = await supabaseClient.from('orders').upsert(payload);
 
-        // Tự động hồi phục nếu cột payment_method chưa tồn tại trên Supabase
+        // Tự động hồi phục nếu cột payment_method chưa tồn tại trên Supabase (nhưng vẫn giữ _orderMeta trong items!)
         if (error && error.message && error.message.toLowerCase().includes('payment_method')) {
-            console.warn('Cột payment_method chưa có trên Supabase, đang lưu đơn không kèm cột này...');
+            console.warn('Cột payment_method chưa có trên Supabase, đang lưu đơn kèm _orderMeta trong items...');
             delete payload.payment_method;
             const retry = await supabaseClient.from('orders').upsert(payload);
             error = retry.error;
@@ -85,13 +161,16 @@ async function syncOrderToCloud(orderObj) {
 
         if (error) {
             console.warn('Lỗi đồng bộ đơn hàng Supabase:', error.message);
+            return false;
         } else {
             updateCloudStatus(true, 'Đang mở ca · Cloud');
             removeUnsyncedOrderId(orderObj.id);
             console.log('HanKafe: Đã đẩy đơn hàng lên Supabase ID:', orderObj.id);
+            return true;
         }
     } catch (e) {
         console.warn('Lỗi mạng khi đồng bộ đơn hàng:', e);
+        return false;
     }
 }
 
@@ -141,23 +220,89 @@ window.addDeletedOrderId = function (id) {
         const strId = String(id);
         if (!list.includes(strId)) {
             list.push(strId);
-            localStorage.setItem('POS_DELETED_ORDERS', JSON.stringify(list.slice(-300)));
+            localStorage.setItem('POS_DELETED_ORDERS', JSON.stringify(list.slice(-500)));
         }
     } catch (e) {}
 };
 
-// MỐC THỜI GIAN MỞ CA HIỆN TẠI (TRÁNH KÉO ĐƠN CA CŨ ĐÃ CHỐT VỀ LẠI CA MỚI)
+// MỐC THỜI GIAN MỞ CA HIỆN TẠI
 function getShiftStartTime() {
     const val = Number(localStorage.getItem('POS_SHIFT_START_TIME') || '0');
     return isNaN(val) ? 0 : val;
 }
+
+// F04 & F06: ĐỒNG BỘ BÁO CÁO THÁNG VÀ TRẠNG THÁI CHỐT CA LÊN CLOUD
+window.syncRevenueHistoryToCloud = async function () {
+    if (!supabaseClient || !navigator.onLine) return false;
+    try {
+        const historyRaw = localStorage.getItem('POS_REVENUE_HISTORY');
+        if (!historyRaw) return false;
+        const shiftTs = getShiftStartTime();
+        const rows = [
+            {
+                id: CLOUD_META_HISTORY_ID,
+                name: historyRaw,
+                stock: Date.now(),
+                unit: 'meta',
+                updated_at: new Date().toISOString()
+            },
+            {
+                id: CLOUD_META_SHIFT_ID,
+                name: String(shiftTs),
+                stock: shiftTs,
+                unit: 'meta',
+                updated_at: new Date().toISOString()
+            }
+        ];
+        const { error } = await supabaseClient.from('inventory').upsert(rows);
+        if (error) {
+            console.warn('Lỗi đồng bộ Báo cáo tháng lên Cloud:', error.message);
+            return false;
+        }
+        return true;
+    } catch (e) {
+        console.warn('Lỗi mạng khi đồng bộ Báo cáo tháng:', e);
+        return false;
+    }
+};
+
+// F10: ĐỒNG BỘ MENU, GIÁ BÁN & CÔNG THỨC LÊN CLOUD
+window.syncMenuToCloud = async function () {
+    if (!supabaseClient || !navigator.onLine) return false;
+    try {
+        const menuRaw = localStorage.getItem('POS_MENU');
+        if (!menuRaw) return false;
+        const ts = Date.now();
+        localStorage.setItem('POS_MENU_UPDATED_AT', String(ts));
+        const { error } = await supabaseClient.from('inventory').upsert([
+            {
+                id: CLOUD_META_MENU_ID,
+                name: menuRaw,
+                stock: ts,
+                unit: 'meta',
+                updated_at: new Date().toISOString()
+            }
+        ]);
+        if (error) {
+            console.warn('Lỗi đồng bộ Menu lên Cloud:', error.message);
+            return false;
+        }
+        return true;
+    } catch (e) {
+        console.warn('Lỗi mạng khi đồng bộ Menu:', e);
+        return false;
+    }
+};
 
 window.markShiftClosedNow = async function (ordersToClear = []) {
     const nowTs = Date.now();
     localStorage.setItem('POS_SHIFT_START_TIME', String(nowTs));
     if (Array.isArray(ordersToClear)) {
         ordersToClear.forEach(o => {
-            if (o && o.id) addDeletedOrderId(o.id);
+            if (o && o.id) {
+                addDeletedOrderId(o.id);
+                removeUnsyncedOrderId(o.id);
+            }
         });
     }
     // Dọn dẹp các đơn & chi tiêu của ca đã chốt trên Supabase để Cloud luôn sạch cho ca mới
@@ -168,6 +313,8 @@ window.markShiftClosedNow = async function (ordersToClear = []) {
             }
         }
     }
+    // F04: Đẩy ngay Báo cáo tháng mới chốt lên Cloud để máy kia nhận được tức thì
+    await window.syncRevenueHistoryToCloud();
 };
 
 // CHUẨN HÓA KHÓA CHI TIẾT BÁN ĐỒNG NHẤT GIỮA LOCAL VÀ CLOUD
@@ -189,6 +336,9 @@ window.voidOrderFromCloud = async function (orderId, isExpense = false) {
     if (typeof addDeletedOrderId === 'function') {
         addDeletedOrderId(orderId);
     }
+    if (typeof removeUnsyncedOrderId === 'function') {
+        removeUnsyncedOrderId(orderId);
+    }
     if (!supabaseClient || !navigator.onLine) return { success: true };
 
     const targetTable = isExpense ? 'expenses' : 'orders';
@@ -197,7 +347,6 @@ window.voidOrderFromCloud = async function (orderId, isExpense = false) {
 
     try {
         let { error } = await supabaseClient.from(targetTable).delete().eq('id', safeId);
-        // Nếu thất bại do kiểu dữ liệu, thử lại dạng chuỗi / số đảo ngược
         if (error) {
             const altId = isNaN(numId) ? numId : String(orderId);
             const retry = await supabaseClient.from(targetTable).delete().eq('id', altId);
@@ -217,36 +366,158 @@ window.voidOrderFromCloud = async function (orderId, isExpense = false) {
     }
 };
 
-// ĐỒNG BỘ CHI TIỀN LÊN CLOUD
+// F01, F02, F07: ĐỒNG BỘ CHI TIỀN LÊN CLOUD (LƯU KÈM GIỜ CHI & XÓA KHỎI UNSYNCED KHI THÀNH CÔNG)
+function packExpenseDescription(desc, timeStr) {
+    const cleanDesc = (desc || 'Chi tiền').trim();
+    const cleanTime = (timeStr || window.formatOrderTimeHHMM()).trim();
+    if (/^\[\d{1,2}:\d{2}\]\s*/.test(cleanDesc)) return cleanDesc;
+    return `[${cleanTime}] ${cleanDesc}`;
+}
+
+function unpackExpenseDescription(rawDesc, createdAt) {
+    const str = String(rawDesc || 'Chi tiêu');
+    const match = str.match(/^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(.*)$/);
+    if (match) {
+        return {
+            time: match[1].slice(0, 5),
+            desc: match[2] || 'Chi tiêu'
+        };
+    }
+    return {
+        time: createdAt ? window.formatOrderTimeHHMM(createdAt) : '00:00',
+        desc: str
+    };
+}
+
 async function syncExpenseToCloud(expenseObj) {
-    if (!supabaseClient || !navigator.onLine) return;
+    if (!supabaseClient || !navigator.onLine) return false;
     try {
+        const packedDesc = packExpenseDescription(expenseObj.desc, expenseObj.time);
         const { error } = await supabaseClient.from('expenses').upsert({
             id: String(expenseObj.id),
-            description: expenseObj.desc || 'Chi tiền',
+            description: packedDesc,
             amount: Number(expenseObj.total) || 0
         });
-        if (error) console.warn('Lỗi đồng bộ chi tiền Supabase:', error.message);
+        if (error) {
+            console.warn('Lỗi đồng bộ chi tiền Supabase:', error.message);
+            return false;
+        } else {
+            // F01: Xóa khỏi danh sách unsynced ngay khi đẩy thành công!
+            removeUnsyncedOrderId(expenseObj.id);
+            updateCloudStatus(true, 'Đang mở ca · Cloud');
+            return true;
+        }
     } catch (e) {
         console.warn('Lỗi mạng khi đồng bộ chi tiền:', e);
+        return false;
+    }
+}
+
+// F17: QUẢN LÝ ĐỒNG BỘ THÊM / XÓA NGUYÊN LIỆU TÙY CHỈNH (OFFLINE-FIRST)
+function getIdSetFromStorage(storageKey) {
+    try {
+        const list = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        return new Set(list.map(String));
+    } catch (e) {
+        return new Set();
+    }
+}
+
+function addIdToStorage(storageKey, id, maxItems = 200) {
+    try {
+        const list = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        const strId = String(id);
+        if (!list.includes(strId)) {
+            list.push(strId);
+            localStorage.setItem(storageKey, JSON.stringify(maxItems ? list.slice(-maxItems) : list));
+        }
+    } catch (e) {}
+}
+
+function removeIdFromStorage(storageKey, id) {
+    try {
+        const strId = String(id);
+        const list = JSON.parse(localStorage.getItem(storageKey) || '[]').filter(item => String(item) !== strId);
+        localStorage.setItem(storageKey, JSON.stringify(list));
+    } catch (e) {}
+}
+
+window.markIngredientUnsynced = function (ingId) {
+    if (!ingId) return;
+    addIdToStorage('POS_UNSYNCED_INGREDIENTS', ingId, 200);
+    removeIdFromStorage('POS_DELETED_INGREDIENTS', ingId);
+    removeIdFromStorage('POS_PENDING_DELETE_INGREDIENTS', ingId);
+};
+
+// F17: XÓA NGUYÊN LIỆU KHỎI CLOUD KHI NGƯỜI DÙNG XÓA NGUYÊN LIỆU TÙY CHỈNH
+window.deleteIngredientFromCloud = async function (ingId) {
+    if (!ingId) return false;
+    addIdToStorage('POS_DELETED_INGREDIENTS', ingId, 200);
+    addIdToStorage('POS_PENDING_DELETE_INGREDIENTS', ingId, 200);
+    removeIdFromStorage('POS_UNSYNCED_INGREDIENTS', ingId);
+
+    if (!supabaseClient || !navigator.onLine) return false;
+    try {
+        const { error } = await supabaseClient.from('inventory').delete().eq('id', String(ingId));
+        if (error) {
+            console.warn('Lỗi xóa nguyên liệu trên Cloud:', error.message);
+            return false;
+        }
+        removeIdFromStorage('POS_PENDING_DELETE_INGREDIENTS', ingId);
+        return true;
+    } catch (e) {
+        console.warn('Lỗi mạng khi xóa nguyên liệu trên Cloud:', e);
+        return false;
+    }
+};
+
+async function flushPendingIngredientChanges() {
+    if (!supabaseClient || !navigator.onLine) return;
+
+    const pendingDeletes = getIdSetFromStorage('POS_PENDING_DELETE_INGREDIENTS');
+    for (const ingId of pendingDeletes) {
+        try {
+            const { error } = await supabaseClient.from('inventory').delete().eq('id', String(ingId));
+            if (!error) {
+                removeIdFromStorage('POS_PENDING_DELETE_INGREDIENTS', ingId);
+            }
+        } catch (e) {
+            console.warn('Lỗi đẩy lệnh xóa nguyên liệu lên Cloud:', e);
+        }
+    }
+
+    const unsyncedIngs = getIdSetFromStorage('POS_UNSYNCED_INGREDIENTS');
+    if (unsyncedIngs.size > 0) {
+        const localKho = JSON.parse(localStorage.getItem('POS_KHO')) || {};
+        await syncInventoryToCloud(localKho);
     }
 }
 
 // ĐỒNG BỘ TỒN KHO LÊN CLOUD
 async function syncInventoryToCloud(kho) {
-    if (!supabaseClient || !navigator.onLine) return;
+    if (!supabaseClient || !navigator.onLine) return false;
     try {
-        const rows = Object.values(kho).map(item => ({
-            id: String(item.id),
-            name: item.name,
-            stock: Number(item.stock),
-            unit: item.unit,
-            updated_at: new Date().toISOString()
-        }));
+        const deletedIngIds = getIdSetFromStorage('POS_DELETED_INGREDIENTS');
+        const rows = Object.values(kho)
+            .filter(item => item && item.id && !String(item.id).startsWith('__META_') && !deletedIngIds.has(String(item.id)))
+            .map(item => ({
+                id: String(item.id),
+                name: item.name,
+                stock: Number(item.stock),
+                unit: item.unit,
+                updated_at: new Date().toISOString()
+            }));
+        if (rows.length === 0) return true;
         const { error } = await supabaseClient.from('inventory').upsert(rows);
-        if (error) console.warn('Lỗi đồng bộ kho Supabase:', error.message);
+        if (error) {
+            console.warn('Lỗi đồng bộ kho Supabase:', error.message);
+            return false;
+        }
+        localStorage.removeItem('POS_UNSYNCED_INGREDIENTS');
+        return true;
     } catch (e) {
         console.warn('Lỗi mạng khi đồng bộ tồn kho:', e);
+        return false;
     }
 }
 
@@ -263,7 +534,11 @@ window.syncAllToCloud = async function () {
         const kho = JSON.parse(localStorage.getItem('POS_KHO')) || {};
         await syncInventoryToCloud(kho);
 
-        // 2. Đẩy các đơn & chi tiền
+        // 2. Đẩy Menu & Báo cáo tháng (F04, F10)
+        await window.syncMenuToCloud();
+        await window.syncRevenueHistoryToCloud();
+
+        // 3. Đẩy các đơn & chi tiền
         const report = JSON.parse(localStorage.getItem('POS_BAOCAO')) || {};
         if (report.orders && report.orders.length > 0) {
             for (let o of report.orders) {
@@ -287,7 +562,12 @@ window.syncAllToCloud = async function () {
 // ==========================================================================
 
 window.pullCloudData = async function (isSilent = false) {
-    if (!supabaseClient || !navigator.onLine || isSyncing) return;
+    if (!supabaseClient || !navigator.onLine) return;
+    // F03: Nếu đang đồng bộ mà có yêu cầu mới (VD: Realtime bắn liên tiếp), đánh dấu pendingPull để chạy lại ngay sau khi xong
+    if (isSyncing) {
+        pendingPull = true;
+        return;
+    }
     isSyncing = true;
 
     try {
@@ -295,21 +575,25 @@ window.pullCloudData = async function (isSilent = false) {
             showToast('Đang tải dữ liệu từ Cloud...');
         }
 
-        // 1. Tải danh sách đơn hàng
+        // Trước khi kéo Cloud, cố gắng đẩy các đơn/chi tiêu và thay đổi nguyên liệu đang chờ ở Local lên trước
+        await flushUnsyncedOrdersToCloud();
+        await flushPendingIngredientChanges();
+
+        // 1. Tải danh sách đơn hàng (F09: Nâng giới hạn lên 1000 đơn/ca để không bao giờ bị hụt tiền khi quán đông khách)
         const { data: cloudOrders, error: orderErr } = await supabaseClient
             .from('orders')
             .select('*')
             .order('created_at', { ascending: false })
-            .limit(100);
+            .limit(1000);
 
-        // 2. Tải danh sách chi tiền
+        // 2. Tải danh sách chi tiền (F09: Nâng giới hạn lên 500 khoản chi/ca)
         const { data: cloudExpenses, error: expErr } = await supabaseClient
             .from('expenses')
             .select('*')
             .order('created_at', { ascending: false })
-            .limit(50);
+            .limit(500);
 
-        // 3. Tải tồn kho
+        // 3. Tải tồn kho & Metadata (Báo cáo tháng + Menu)
         const { data: cloudInventory, error: invErr } = await supabaseClient
             .from('inventory')
             .select('*');
@@ -318,35 +602,89 @@ window.pullCloudData = async function (isSilent = false) {
         if (expErr) console.warn('Supabase pull expenses warning:', expErr.message);
         if (invErr) console.warn('Supabase pull inventory warning:', invErr.message);
 
+        // XỬ LÝ METADATA TỪ BẢNG INVENTORY (F04: BÁO CÁO THÁNG, F06: MỐC CHỐT CA, F10: MENU)
+        const realInventoryItems = [];
+        if (Array.isArray(cloudInventory)) {
+            for (const item of cloudInventory) {
+                if (!item || !item.id) continue;
+                if (item.id === CLOUD_META_HISTORY_ID) {
+                    reconcileCloudRevenueHistory(item.name);
+                } else if (item.id === CLOUD_META_MENU_ID) {
+                    reconcileCloudMenu(item.name, Number(item.stock) || 0);
+                } else if (item.id === CLOUD_META_SHIFT_ID) {
+                    const cloudShiftTs = Number(item.stock) || Number(item.name) || 0;
+                    const localShiftTs = getShiftStartTime();
+                    if (cloudShiftTs > localShiftTs) {
+                        localStorage.setItem('POS_SHIFT_START_TIME', String(cloudShiftTs));
+                    }
+                } else {
+                    realInventoryItems.push(item);
+                }
+            }
+        }
+
         // CẬP NHẬT BÁO CÁO & ĐƠN HÀNG LOCAL NẾU CÓ DỮ LIỆU CLOUD
         if (Array.isArray(cloudOrders) || Array.isArray(cloudExpenses)) {
             reconcileLocalReport(cloudOrders || [], cloudExpenses || []);
         }
 
-        // CẬP NHẬT TỒN KHO NẾU CÓ DỮ LIỆU CLOUD
-        if (Array.isArray(cloudInventory) && cloudInventory.length > 0) {
+        // CẬP NHẬT TỒN KHO NẾU CÓ DỮ LIỆU CLOUD (F05 & F17 - BAO GỒM ĐỒNG BỘ XÓA NGUYÊN LIỆU TÙY CHỈNH)
+        if (!invErr && realInventoryItems.length > 0) {
             let localKho = JSON.parse(localStorage.getItem('POS_KHO')) || {};
-            cloudInventory.forEach(item => {
-                if (localKho[item.id]) {
-                    localKho[item.id].stock = Number(item.stock);
+            const cloudInvIds = new Set();
+            const deletedIngIds = getIdSetFromStorage('POS_DELETED_INGREDIENTS');
+            const unsyncedIngIds = getIdSetFromStorage('POS_UNSYNCED_INGREDIENTS');
+            const defaultIngIds = new Set(typeof KHO_MAC_DINH !== 'undefined' ? KHO_MAC_DINH.map(x => x.id) : []);
+
+            realInventoryItems.forEach(item => {
+                const itemId = String(item.id);
+                cloudInvIds.add(itemId);
+                if (deletedIngIds.has(itemId)) return;
+
+                if (localKho[itemId]) {
+                    localKho[itemId].stock = Number(item.stock);
+                    localKho[itemId].name = item.name || localKho[itemId].name;
+                    localKho[itemId].unit = item.unit || localKho[itemId].unit;
                 } else {
-                    localKho[item.id] = {
-                        id: item.id,
+                    localKho[itemId] = {
+                        id: itemId,
                         name: item.name,
                         stock: Number(item.stock),
                         unit: item.unit
                     };
                 }
             });
+
+            // Xóa khỏi localKho các nguyên liệu tùy chỉnh đã bị xóa trên Cloud
+            for (const k of Object.keys(localKho)) {
+                if (!cloudInvIds.has(k) && !defaultIngIds.has(k) && !unsyncedIngIds.has(k)) {
+                    delete localKho[k];
+                }
+            }
+
             localStorage.setItem('POS_KHO', JSON.stringify(localKho));
             if (typeof khoHienTai !== 'undefined') {
-                Object.assign(khoHienTai, localKho);
+                // Xóa khỏi khoHienTai các nguyên liệu đã bị xóa ở máy khác
+                for (const k of Object.keys(khoHienTai)) {
+                    if (!localKho[k]) {
+                        delete khoHienTai[k];
+                    }
+                }
+                // Đồng bộ cả nguyên liệu mới thêm / cập nhật từ máy khác
+                for (const k of Object.keys(localKho)) {
+                    khoHienTai[k] = localKho[k];
+                }
             }
         }
 
-        // Cập nhật giao diện lập tức
+        // F05: BẮT BUỘC CẬP NHẬT KHO ẢO (updateVirtualStock) ĐỂ SỐ LY TRÊN MENU ĐỒNG BỘ CHÍNH XÁC!
+        if (typeof updateVirtualStock === 'function') {
+            updateVirtualStock();
+        } else if (typeof renderMenu === 'function') {
+            renderMenu();
+        }
         if (typeof renderInventory === 'function') renderInventory();
-        if (typeof renderMenu === 'function') renderMenu();
+        if (typeof renderAddIngredientSelect === 'function') renderAddIngredientSelect();
 
         updateCloudStatus(true, 'Đang mở ca · Cloud');
 
@@ -363,8 +701,89 @@ window.pullCloudData = async function (isSilent = false) {
         if (!isSilent) alert('Lỗi tải dữ liệu Cloud: ' + e.message);
     } finally {
         isSyncing = false;
+        // F03: Nếu trong lúc đang tải có sự kiện Realtime mới đến, tự động tải lại ngay
+        if (pendingPull) {
+            pendingPull = false;
+            window.pullCloudData(true);
+        }
     }
 };
+
+// F04: HỢP NHẤT LỊCH SỬ BÁO CÁO THÁNG GIỮA CLOUD VÀ LOCAL
+function reconcileCloudRevenueHistory(cloudHistoryJson) {
+    try {
+        if (!cloudHistoryJson) return;
+        const cloudData = JSON.parse(cloudHistoryJson);
+        if (!cloudData || typeof cloudData !== 'object') return;
+
+        let localData = JSON.parse(localStorage.getItem('POS_REVENUE_HISTORY')) || {
+            lastResetMonth: cloudData.lastResetMonth,
+            lastResetYear: cloudData.lastResetYear,
+            dailyRecords: {},
+            migratedGross: true
+        };
+
+        // 2. Nếu Cloud vừa xóa trắng Báo cáo tháng (empty dailyRecords) và có timestamp mới hơn Local, hoặc hợp nhất từng ngày
+        const cloudIsCleared = !cloudData.dailyRecords || Object.keys(cloudData.dailyRecords).length === 0;
+        if (cloudData.lastResetYear === localData.lastResetYear && cloudData.lastResetMonth === localData.lastResetMonth) {
+            if (cloudIsCleared) {
+                localData.dailyRecords = {};
+            } else {
+                const mergedRecords = { ...(localData.dailyRecords || {}) };
+                const cloudRecords = cloudData.dailyRecords || {};
+                for (const dateKey of Object.keys(cloudRecords)) {
+                    const cRec = cloudRecords[dateKey];
+                    const lRec = mergedRecords[dateKey];
+                    if (!lRec) {
+                        mergedRecords[dateKey] = cRec;
+                    } else {
+                        const cCount = Number(cRec.chotCaCount) || 0;
+                        const lCount = Number(lRec.chotCaCount) || 0;
+                        if (cCount > lCount || (cCount === lCount && (Number(cRec.tongThu) || 0) > (Number(lRec.tongThu) || 0))) {
+                            mergedRecords[dateKey] = cRec;
+                        }
+                    }
+                }
+                localData.dailyRecords = mergedRecords;
+            }
+        } else if (
+            cloudData.lastResetYear > localData.lastResetYear ||
+            (cloudData.lastResetYear === localData.lastResetYear && cloudData.lastResetMonth > localData.lastResetMonth)
+        ) {
+            localData = cloudData;
+        }
+
+        localStorage.setItem('POS_REVENUE_HISTORY', JSON.stringify(localData));
+        if (typeof revenueHistory !== 'undefined' && revenueHistory) {
+            revenueHistory.data = localData;
+        }
+    } catch (e) {
+        console.warn('Lỗi hợp nhất Báo cáo tháng từ Cloud:', e);
+    }
+}
+
+// F10: HỢP NHẤT MENU, GIÁ BÁN & CÔNG THỨC TỪ CLOUD
+function reconcileCloudMenu(cloudMenuJson, cloudUpdatedAt) {
+    try {
+        if (!cloudMenuJson) return;
+        const localUpdatedAt = Number(localStorage.getItem('POS_MENU_UPDATED_AT') || '0');
+        if (cloudUpdatedAt > 0 && cloudUpdatedAt < localUpdatedAt) {
+            return; // Bản local mới hơn
+        }
+        const parsedMenu = JSON.parse(cloudMenuJson);
+        if (!Array.isArray(parsedMenu) || parsedMenu.length === 0) return;
+
+        localStorage.setItem('POS_MENU', JSON.stringify(parsedMenu));
+        if (cloudUpdatedAt > 0) {
+            localStorage.setItem('POS_MENU_UPDATED_AT', String(cloudUpdatedAt));
+        }
+        if (typeof window.applySyncedMenu === 'function') {
+            window.applySyncedMenu(parsedMenu);
+        }
+    } catch (e) {
+        console.warn('Lỗi hợp nhất Menu từ Cloud:', e);
+    }
+}
 
 // HÀM HỢP NHẤT VÀ TÍNH TOÁN LẠI BÁO CÁO DỰA TRÊN CLOUD & LOCAL
 function reconcileLocalReport(cloudOrders, cloudExpenses) {
@@ -383,35 +802,37 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
     const orderMap = new Map();
     const unsyncedIds = getUnsyncedOrderIds();
     const deletedIds = getDeletedOrderIds();
-    const shiftStartTs = getShiftStartTime();
 
-    // 1. Chỉ giữ lại những đơn tạo lúc offline chưa kịp đẩy lên Cloud (và chưa bị xóa / thuộc ca hiện tại)
+    // 1. Giữ lại những đơn tạo ở Local chưa kịp đẩy lên Cloud (và chưa bị xóa)
     if (Array.isArray(report.orders)) {
         for (const o of report.orders) {
             const idStr = String(o.id);
             if (deletedIds.has(idStr)) continue;
-            const orderTs = Number(o.id) || (o.createdAt ? new Date(o.createdAt).getTime() : 0);
-            if (shiftStartTs > 0 && orderTs > 0 && orderTs < shiftStartTs) continue;
             if (unsyncedIds.has(idStr)) {
                 orderMap.set(idStr, o);
             }
         }
     }
 
-    // 2. Toàn bộ đơn hàng trên Cloud là chuẩn xác tuyệt đối (Source of Truth)
+    // 2. Toàn bộ đơn hàng đang hiện diện trên bảng `orders` của Cloud là chuẩn xác tuyệt đối (Source of Truth)
+    // F06: Bỏ bộ lọc `coTs < shiftStartTs` gây mất đơn khi đồng hồ 2 máy lệch nhau, vì khi Chốt Ca các đơn cũ đã bị xóa trên Cloud và đưa vào deletedIds
     if (Array.isArray(cloudOrders)) {
         for (const co of cloudOrders) {
             const idStr = String(co.id);
             if (deletedIds.has(idStr)) continue;
-            const coTs = Number(co.id) || (co.created_at ? new Date(co.created_at).getTime() : 0);
-            if (shiftStartTs > 0 && coTs > 0 && coTs < shiftStartTs) continue;
 
             const parsedItems = (typeof co.items === 'string') ? JSON.parse(co.items) : (co.items || []);
+            // F08 & F12: Khôi phục paymentMethod và thông tin giảm giá từ _orderMeta nếu bảng orders thiếu cột payment_method
+            const meta = extractOrderMetaFromItems(parsedItems, co.payment_method);
+
             orderMap.set(idStr, {
                 id: isNaN(Number(co.id)) ? co.id : Number(co.id),
-                time: co.order_time || (co.created_at ? new Date(co.created_at).toLocaleTimeString('vi-VN') : '00:00:00'),
+                time: co.order_time || (co.created_at ? window.formatOrderTimeHHMM(co.created_at) : '00:00'),
                 total: Number(co.total) || 0,
-                paymentMethod: co.payment_method || 'Tiền mặt',
+                originalTotal: meta.originalTotal || Number(co.total) || 0,
+                discountText: meta.discountText || '',
+                discountAmount: meta.discountAmount || 0,
+                paymentMethod: meta.paymentMethod,
                 items: parsedItems,
                 isExpense: false,
                 createdAt: co.created_at || new Date().toISOString()
@@ -421,19 +842,18 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
         }
     }
 
-    // 3. Toàn bộ chi tiêu trên Cloud là chuẩn xác
+    // 3. Toàn bộ chi tiêu trên Cloud là chuẩn xác (F07: Giải nén đúng giờ chi HH:mm từ description)
     if (Array.isArray(cloudExpenses)) {
         for (const ce of cloudExpenses) {
             const idStr = String(ce.id);
             if (deletedIds.has(idStr)) continue;
-            const ceTs = Number(ce.id) || (ce.created_at ? new Date(ce.created_at).getTime() : 0);
-            if (shiftStartTs > 0 && ceTs > 0 && ceTs < shiftStartTs) continue;
 
+            const unpacked = unpackExpenseDescription(ce.description, ce.created_at);
             orderMap.set(idStr, {
                 id: isNaN(Number(ce.id)) ? ce.id : Number(ce.id),
-                time: ce.created_at ? new Date(ce.created_at).toLocaleTimeString('vi-VN') : '00:00:00',
+                time: unpacked.time,
                 total: Number(ce.amount) || 0,
-                desc: ce.description || 'Chi tiêu',
+                desc: unpacked.desc,
                 isExpense: true,
                 createdAt: ce.created_at || new Date().toISOString()
             });
@@ -449,7 +869,7 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
         return (new Date(b.createdAt || 0)) - (new Date(a.createdAt || 0));
     });
 
-    // 5. Tính toán lại tổng thu, tổng ly, tổng chi và từng hình thức thanh toán
+    // 5. Tính toán lại tổng thu, tổng ly, tổng chi và từng hình thức thanh toán trên TOÀN BỘ đơn của ca (F09: Không cắt cụt ở 100 đơn)
     let tongThu = 0;
     let tongLy = 0;
     let tongChi = 0;
@@ -460,13 +880,14 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
 
     for (const o of mergedList) {
         if (o.isExpense) {
-            tongChi += (o.total || 0);
+            tongChi += (Number(o.total) || 0);
         } else {
-            tongThu += (o.total || 0);
+            const orderTotal = Number(o.total) || 0;
+            tongThu += orderTotal;
             const pMethod = o.paymentMethod || 'Tiền mặt';
-            if (pMethod === 'Chuyển khoản') tongChuyenKhoan += (o.total || 0);
-            else if (pMethod === 'Nợ') tongNo += (o.total || 0);
-            else tongTienMat += (o.total || 0);
+            if (pMethod === 'Chuyển khoản') tongChuyenKhoan += orderTotal;
+            else if (pMethod === 'Nợ') tongNo += orderTotal;
+            else tongTienMat += orderTotal;
 
             if (Array.isArray(o.items)) {
                 for (const it of o.items) {
@@ -486,7 +907,7 @@ function reconcileLocalReport(cloudOrders, cloudExpenses) {
     report.tongChuyenKhoan = tongChuyenKhoan;
     report.tongNo = tongNo;
     report.chiTietBan = chiTietBan;
-    report.orders = mergedList.slice(0, 100);
+    report.orders = mergedList.slice(0, 1000); // F09: Lưu tối đa 1000 giao dịch/ca
 
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
 }
@@ -508,7 +929,7 @@ function initRealtimeSync() {
                 }
             })
             .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, payload => {
-                console.log('Realtime tồn kho thay đổi:', payload);
+                console.log('Realtime tồn kho / cấu hình thay đổi:', payload);
                 pullCloudData(true);
             })
             .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses' }, payload => {
@@ -527,7 +948,7 @@ function initRealtimeSync() {
     }
 }
 
-// ĐẨY CÁC ĐƠN TẠO LÚC OFFLINE LÊN CLOUD KHI CÓ MẠNG LẠI
+// F02: ĐẨY CÁC ĐƠN & KHOẢN CHI TẠO LÚC OFFLINE LÊN CLOUD KHI CÓ MẠNG LẠI (CHỈ XÓA KHỎI UNSYNCED KHI THÀNH CÔNG)
 async function flushUnsyncedOrdersToCloud() {
     if (!supabaseClient || !navigator.onLine) return;
     const unsyncedIds = getUnsyncedOrderIds();
@@ -538,8 +959,8 @@ async function flushUnsyncedOrdersToCloud() {
         for (const o of report.orders) {
             if (unsyncedIds.has(String(o.id))) {
                 if (o.isExpense) {
+                    // syncExpenseToCloud sẽ tự gọi removeUnsyncedOrderId(o.id) chỉ khi đẩy thành công!
                     await syncExpenseToCloud(o);
-                    removeUnsyncedOrderId(o.id);
                 } else {
                     await syncOrderToCloud(o);
                 }

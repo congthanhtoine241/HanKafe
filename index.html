@@ -18,7 +18,7 @@
     <meta name="apple-mobile-web-app-title" content="Han.Kafé">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
     <!-- Main Style with Cache Buster -->
-    <link rel="stylesheet" href="style.css?v=2.8">
+    <link rel="stylesheet" href="style.css?v=2.9">
 </head>
 
 <body>
@@ -127,7 +127,10 @@
 
             <div class="section-header mt-20">
                 <h2>📦 Tồn Kho Nguyên Liệu</h2>
-                <div style="display:flex;gap:8px;align-items:center;">
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <button id="open-add-ingredient-btn" class="btn-primary" style="padding:6px 10px;font-size:0.8rem;">
+                        <i class="fas fa-plus"></i> Thêm NL
+                    </button>
                     <button id="reset-inventory-btn" class="btn-secondary">Khôi phục</button>
                     <button id="save-inventory-btn" class="btn-primary">Lưu Kho</button>
                     <button class="collapse-btn" onclick="toggleSection('inventory-list', this)"><i class="fas fa-chevron-up"></i></button>
@@ -313,11 +316,6 @@
                 <div id="cloud-last-sync" style="font-size:0.73rem;color:var(--text-muted);margin-top:8px;text-align:center;">
                     Đồng bộ thời gian thực (Realtime) đang bật
                 </div>
-                <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-color);">
-                    <button type="button" id="export-backup-btn" onclick="exportPOSData()" class="btn-secondary full-width" style="display:flex;align-items:center;justify-content:center;gap:6px;padding:9px;font-size:0.82rem;">
-                        <i class="fas fa-file-export"></i> Xuất File Sao Lưu Dữ Liệu (JSON)
-                    </button>
-                </div>
             </div>
 
             <!-- CÀI ĐẶT ỨNG DỤNG (PWA) -->
@@ -492,6 +490,35 @@
             </div>
         </div>
 
+        <!-- MODAL THÊM NGUYÊN LIỆU MỚI (F17) -->
+        <div id="add-ingredient-modal" class="modal-overlay">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>📦 Thêm Nguyên Liệu Mới Vào Kho</h3>
+                    <button id="close-add-ingredient-modal-btn" class="close-btn"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="modal-body">
+                    <div style="margin-bottom:12px;">
+                        <label style="font-size:0.85rem;font-weight:700;color:var(--text-main);display:block;margin-bottom:4px;">Tên nguyên liệu *</label>
+                        <input type="text" id="new-ing-name" class="modal-note-input" placeholder="VD: Cốt dừa, Mãng cầu, Sữa chua..." autocomplete="off">
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:700;color:var(--text-main);display:block;margin-bottom:4px;">Số lượng tồn ban đầu *</label>
+                            <input type="number" id="new-ing-stock" class="modal-note-input" placeholder="VD: 5000" min="0" step="any">
+                        </div>
+                        <div>
+                            <label style="font-size:0.85rem;font-weight:700;color:var(--text-main);display:block;margin-bottom:4px;">Đơn vị tính *</label>
+                            <input type="text" id="new-ing-unit" class="modal-note-input" placeholder="VD: ml, g, cái, hộp..." value="ml">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" id="submit-new-ingredient-btn" class="btn-primary full-width">Thêm Vào Kho</button>
+                </div>
+            </div>
+        </div>
+
         <!-- MODAL CHỌN PHƯƠNG THỨC THANH TOÁN -->
         <div id="payment-modal" class="modal-overlay">
             <div class="modal-content" style="max-width:350px;text-align:center;">
@@ -537,10 +564,10 @@
     <!-- Supabase JS Library & Cloud Sync -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/config.js"></script>
-    <script src="js/supabase.js?v=2.8"></script>
-    <script src="js/nguyenlieu.js?v=2.8"></script>
-    <script src="js/menu.js?v=2.8"></script>
-    <script src="js/app.js?v=2.8"></script>
+    <script src="js/supabase.js?v=2.9"></script>
+    <script src="js/nguyenlieu.js?v=2.9"></script>
+    <script src="js/menu.js?v=2.9"></script>
+    <script src="js/app.js?v=2.9"></script>
 </body>
 
 </html>

@@ -210,6 +210,8 @@ window.resetMonthlyReport = async function () {
         if (typeof markShiftClosedNow === 'function') {
             await markShiftClosedNow(oldOrders);
         }
+    } else if (typeof window.syncRevenueHistoryToCloud === 'function') {
+        await window.syncRevenueHistoryToCloud();
     }
 
     renderInventory();
@@ -733,6 +735,9 @@ window.removeItem = function (index, btnEl) {
 };
 
 let currentCartFinalTotal = 0;
+let currentCartOriginalTotal = 0;
+let currentCartDiscountAmount = 0;
+let currentCartDiscountText = '';
 
 function renderCart() {
     cartItemsContainer.innerHTML = '';
@@ -780,20 +785,26 @@ function renderCart() {
     // Discount (Chỉ chấp nhận số dương > 0 và làm tròn số nguyên VNĐ)
     let finalTotal = totalPrice;
     let discVal = discountInput.value.trim();
+    let appliedDiscText = '';
     if (discVal.endsWith('%')) {
         let percent = parseFloat(discVal);
         if (!isNaN(percent) && percent > 0) {
             const clampedPercent = Math.min(100, percent);
             finalTotal = Math.round(totalPrice * (1 - clampedPercent / 100));
+            appliedDiscText = `${clampedPercent}%`;
         }
     } else {
         let amt = parseFloat(discVal);
         if (!isNaN(amt) && amt > 0) {
             finalTotal = Math.round(totalPrice - amt);
+            appliedDiscText = `${Math.round(amt).toLocaleString('vi-VN')}đ`;
         }
     }
     if (finalTotal < 0) finalTotal = 0;
+    currentCartOriginalTotal = totalPrice;
     currentCartFinalTotal = finalTotal;
+    currentCartDiscountAmount = Math.max(0, totalPrice - finalTotal);
+    currentCartDiscountText = currentCartDiscountAmount > 0 ? appliedDiscText : '';
 
     cartTotalEl.textContent = `${finalTotal.toLocaleString('vi-VN')}đ`;
     cartCount.textContent = totalQty;
@@ -908,16 +919,23 @@ window.confirmPayment = function (paymentMethod = 'Tiền mặt') {
         report.chiTietBan[key] += item.qty;
     });
 
+    const uniqueOrderId = (typeof window.generateUniqueId === 'function')
+        ? window.generateUniqueId()
+        : (Date.now() * 1000 + Math.floor(Math.random() * 1000));
+
     const orderObj = {
-        id: Date.now(),
+        id: uniqueOrderId,
         time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
         total: finalTotal,
+        originalTotal: currentCartOriginalTotal || finalTotal,
+        discountAmount: currentCartDiscountAmount || 0,
+        discountText: currentCartDiscountText || '',
         paymentMethod: paymentMethod,
         items: gioHang.map(i => ({ ...i }))
     };
     if (!report.orders) report.orders = [];
     report.orders.unshift(orderObj);
-    if (report.orders.length > 50) report.orders.pop();
+    if (report.orders.length > 1000) report.orders.pop();
 
     if (typeof addUnsyncedOrderId === 'function') {
         addUnsyncedOrderId(orderObj.id);
@@ -981,33 +999,6 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
         }
     });
 });
-
-// EXPORT POS DATA
-window.exportPOSData = function() {
-    try {
-        const data = {
-            KHO: JSON.parse(localStorage.getItem('POS_KHO')) || {},
-            BAOCAO: JSON.parse(localStorage.getItem('POS_BAOCAO')) || {},
-            MENU: JSON.parse(localStorage.getItem('POS_MENU')) || [],
-            HISTORY: JSON.parse(localStorage.getItem('POS_REVENUE_HISTORY')) || {},
-            exportTime: new Date().toLocaleString('vi-VN')
-        };
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        const now = new Date();
-        const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-        a.download = `HanKafe_Backup_${dateStr}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        alert('Đã xuất file sao lưu dữ liệu thành công!');
-    } catch (e) {
-        alert('Lỗi xuất dữ liệu: ' + e.message);
-    }
-};
 
 function renderInventory() {
     const report = JSON.parse(localStorage.getItem('POS_BAOCAO'));
@@ -1127,12 +1118,17 @@ function renderInventory() {
                         return s;
                     }).join(', ');
 
+                    const discountBadgeHtml = (order.discountAmount && order.discountAmount > 0)
+                        ? `<span style="font-size:0.75rem;color:var(--danger);background:var(--danger-bg);padding:1px 6px;border-radius:99px;font-weight:600;">Giảm ${order.discountText || (order.discountAmount.toLocaleString('vi-VN') + 'đ')}</span>`
+                        : '';
+
                     recentOrdersList.innerHTML += `
                         <div class="order-history-item">
                             <div class="order-info">
-                                <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
+                                <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;flex-wrap:wrap;">
                                     <span class="order-time"><i class="far fa-clock"></i> ${escapeHtml(order.time)}</span>
                                     <span class="pay-method-badge ${methodClass}">${escapeHtml(method)}</span>
+                                    ${discountBadgeHtml}
                                 </div>
                                 <span style="font-size: 0.9rem;">${escapeHtml(itemSummary)}</span>
                                 <span class="order-total">${order.total.toLocaleString('vi-VN')}đ</span>
@@ -1168,14 +1164,20 @@ function renderInventory() {
             lowStockItems.push(`${item.name} (${pct}%)`);
         }
 
+        const isCustomIng = !defaultStockMap[key];
+        const deleteIngBtnHtml = isCustomIng
+            ? `<button type="button" onclick="deleteCustomIngredient('${key}')" title="Xóa nguyên liệu này" style="background:none;border:none;color:var(--danger);cursor:pointer;padding:2px 6px;font-size:0.85rem;"><i class="fas fa-trash"></i></button>`
+            : '';
+
         list.innerHTML += `
             <div class="inv-stock-row">
                 <div class="inv-stock-header">
-                    <span class="inv-stock-name">${item.name}</span>
-                    <span class="inv-stock-value ${levelClass}">
+                    <span class="inv-stock-name">${escapeHtml(item.name)}</span>
+                    <span class="inv-stock-value ${levelClass}" style="display:flex;align-items:center;gap:4px;">
                         <input type="number" class="inv-input" id="inv_${key}" value="${item.stock}"
                             style="width:70px;text-align:right;border:1px solid var(--border-color);border-radius:4px;padding:2px 4px;font-size:0.85rem;"
-                        > ${item.unit}
+                        > ${escapeHtml(item.unit)}
+                        ${deleteIngBtnHtml}
                     </span>
                 </div>
                 <div class="progress-track">
@@ -1264,9 +1266,13 @@ document.getElementById('add-expense-btn').onclick = () => {
     // Ghi nhận tiền chi (không trừ vào tiền thu nữa)
     report.tongChi = (report.tongChi || 0) + amount;
 
-    // Tạo bill chi tiền
+    // Tạo bill chi tiền (F12: ID duy nhất chống trùng cùng millisecond)
+    const uniqueExpId = (typeof window.generateUniqueId === 'function')
+        ? window.generateUniqueId()
+        : (Date.now() * 1000 + Math.floor(Math.random() * 1000));
+
     const orderObj = {
-        id: Date.now(),
+        id: uniqueExpId,
         time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
         total: amount,
         items: [],
@@ -1276,7 +1282,7 @@ document.getElementById('add-expense-btn').onclick = () => {
 
     if (!report.orders) report.orders = [];
     report.orders.unshift(orderObj);
-    if (report.orders.length > 50) report.orders.pop();
+    if (report.orders.length > 1000) report.orders.pop();
 
     if (typeof addUnsyncedOrderId === 'function') {
         addUnsyncedOrderId(orderObj.id);
@@ -1638,6 +1644,7 @@ document.getElementById('save-recipe-btn').onclick = () => {
     }
 
     localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+    if (typeof window.syncMenuToCloud === 'function') window.syncMenuToCloud();
     updateVirtualStock(); // Cập nhật lại kho ảo và nút bấm
     alert('Đã lưu công thức thành công!');
 };
@@ -1646,6 +1653,7 @@ document.getElementById('reset-recipes-btn').onclick = () => {
     if (confirm('Bạn có chắc chắn muốn khôi phục TẤT CẢ công thức về mặc định?')) {
         currentMenu = JSON.parse(JSON.stringify(MENU));
         localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+        if (typeof window.syncMenuToCloud === 'function') window.syncMenuToCloud();
         renderRecipeSelect();
         if (selectedRecipeId) {
             recipeSelect.value = selectedRecipeId;
@@ -1765,6 +1773,7 @@ window.toggleItemAvailability = function (itemId, isAvailable) {
     if (item) {
         item.disabled = !isAvailable;
         localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+        if (typeof window.syncMenuToCloud === 'function') window.syncMenuToCloud();
         renderMenu();
         renderMenuManagerList();
         showToast(isAvailable ? `Đã mở bán: ${item.name}` : `Đã tạm ngưng: ${item.name}`);
@@ -1797,6 +1806,7 @@ window.updateItemPrice = function (itemId, size, newPrice) {
     }
 
     localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+    if (typeof window.syncMenuToCloud === 'function') window.syncMenuToCloud();
     renderMenu();
     if (selectedRecipeId === itemId) {
         recipeSelect.dispatchEvent(new Event('change'));
@@ -1811,6 +1821,7 @@ window.deleteCustomMenuItem = function (itemId) {
     if (confirm(`Bạn có chắc muốn xóa vĩnh viễn món "${item.name}" khỏi menu?`)) {
         currentMenu = currentMenu.filter(m => m.id !== itemId);
         localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+        if (typeof window.syncMenuToCloud === 'function') window.syncMenuToCloud();
         renderCategories();
         renderMenu();
         renderMenuManageCatFilter();
@@ -1824,6 +1835,7 @@ window.resetDefaultMenu = function () {
     if (confirm('Khôi phục toàn bộ danh sách món và giá bán về mặc định ban đầu?')) {
         currentMenu = JSON.parse(JSON.stringify(MENU));
         localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+        if (typeof window.syncMenuToCloud === 'function') window.syncMenuToCloud();
         renderCategories();
         renderMenu();
         renderMenuManageCatFilter();
@@ -1880,7 +1892,7 @@ if (submitNewItemBtn && addItemModal) {
             return;
         }
 
-        const id = 'custom_' + Date.now();
+        const id = 'custom_' + ((typeof window.generateUniqueId === 'function') ? window.generateUniqueId() : Date.now());
         const customCongThuc = {};
         if (priceObj.M) customCongThuc.M = { nl_ly_m: 1 };
         if (priceObj.L) customCongThuc.L = { nl_ly_l: 1 };
@@ -1899,6 +1911,7 @@ if (submitNewItemBtn && addItemModal) {
 
         currentMenu.push(newItem);
         localStorage.setItem('POS_MENU', JSON.stringify(currentMenu));
+        if (typeof window.syncMenuToCloud === 'function') window.syncMenuToCloud();
 
         addItemModal.classList.remove('active');
         renderCategories();
@@ -1909,6 +1922,98 @@ if (submitNewItemBtn && addItemModal) {
         showToast(`Đã thêm món mới: ${name}!`);
     };
 }
+
+// F10: HÀM ÁP DỤNG MENU ĐỒNG BỘ TỪ CLOUD VỀ MÁY
+window.applySyncedMenu = function (syncedMenu) {
+    if (!Array.isArray(syncedMenu) || syncedMenu.length === 0) return;
+    currentMenu = syncedMenu;
+    renderCategories();
+    updateVirtualStock();
+    renderMenuManageCatFilter();
+    renderMenuManagerList();
+    renderRecipeSelect();
+};
+
+// F17: MODAL THÊM & XÓA NGUYÊN LIỆU MỚI TRONG KHO
+const addIngredientModal = document.getElementById('add-ingredient-modal');
+const openAddIngredientBtn = document.getElementById('open-add-ingredient-btn');
+const closeAddIngredientBtn = document.getElementById('close-add-ingredient-modal-btn');
+const submitNewIngredientBtn = document.getElementById('submit-new-ingredient-btn');
+
+if (openAddIngredientBtn && addIngredientModal) {
+    openAddIngredientBtn.onclick = () => {
+        document.getElementById('new-ing-name').value = '';
+        document.getElementById('new-ing-stock').value = '';
+        document.getElementById('new-ing-unit').value = 'ml';
+        addIngredientModal.classList.add('active');
+    };
+}
+
+if (closeAddIngredientBtn && addIngredientModal) {
+    closeAddIngredientBtn.onclick = () => {
+        addIngredientModal.classList.remove('active');
+    };
+}
+
+if (submitNewIngredientBtn && addIngredientModal) {
+    submitNewIngredientBtn.onclick = () => {
+        const name = document.getElementById('new-ing-name').value.trim();
+        const stockVal = parseFloat(document.getElementById('new-ing-stock').value);
+        const unit = document.getElementById('new-ing-unit').value.trim() || 'ml';
+
+        if (!name) {
+            alert('Vui lòng nhập tên nguyên liệu!');
+            return;
+        }
+        if (isNaN(stockVal) || stockVal < 0) {
+            alert('Vui lòng nhập số lượng tồn ban đầu hợp lệ (>= 0)!');
+            return;
+        }
+
+        const uniqueSuffix = (typeof window.generateUniqueId === 'function') ? window.generateUniqueId() : Date.now();
+        const id = 'nl_custom_' + uniqueSuffix;
+
+        khoHienTai[id] = {
+            id,
+            name,
+            stock: stockVal,
+            unit
+        };
+        localStorage.setItem('POS_KHO', JSON.stringify(khoHienTai));
+        if (typeof window.markIngredientUnsynced === 'function') {
+            window.markIngredientUnsynced(id);
+        }
+        if (typeof syncInventoryToCloud === 'function') {
+            syncInventoryToCloud(khoHienTai);
+        }
+
+        addIngredientModal.classList.remove('active');
+        updateVirtualStock();
+        renderInventory();
+        renderAddIngredientSelect();
+        showToast(`Đã thêm nguyên liệu: ${name}!`);
+    };
+}
+
+window.deleteCustomIngredient = function (ingId) {
+    const item = khoHienTai[ingId];
+    if (!item) return;
+    if (KHO_MAC_DINH.some(d => d.id === ingId)) {
+        alert('Không thể xóa nguyên liệu mặc định của hệ thống!');
+        return;
+    }
+    if (confirm(`Bạn có chắc muốn xóa nguyên liệu "${item.name}" khỏi kho?`)) {
+        delete khoHienTai[ingId];
+        localStorage.setItem('POS_KHO', JSON.stringify(khoHienTai));
+        if (typeof window.deleteIngredientFromCloud === 'function') {
+            window.deleteIngredientFromCloud(ingId);
+        }
+        updateVirtualStock();
+        renderInventory();
+        renderAddIngredientSelect();
+        showToast(`Đã xóa nguyên liệu "${item.name}"`);
+    }
+};
 
 // Khởi tạo menu manager
 renderMenuManageCatFilter();
