@@ -888,7 +888,17 @@ window.confirmPayment = function (paymentMethod = 'Tiền mặt') {
     khoHienTai = JSON.parse(JSON.stringify(khoAo));
     localStorage.setItem('POS_KHO', JSON.stringify(khoHienTai));
 
-    const report = JSON.parse(localStorage.getItem('POS_BAOCAO'));
+    const report = JSON.parse(localStorage.getItem('POS_BAOCAO')) || {
+        tongThu: 0,
+        tongLy: 0,
+        tongChi: 0,
+        tongTienMat: 0,
+        tongChuyenKhoan: 0,
+        tongNo: 0,
+        chiTietBan: {},
+        orders: [],
+        migratedGross: true
+    };
 
     let finalTotal = currentCartFinalTotal;
     let totalLy = gioHang.reduce((sum, item) => sum + item.qty, 0);
@@ -940,16 +950,21 @@ window.confirmPayment = function (paymentMethod = 'Tiền mặt') {
     if (typeof addUnsyncedOrderId === 'function') {
         addUnsyncedOrderId(orderObj.id);
     }
+    if (typeof markOrderLocallyTouched === 'function') {
+        markOrderLocallyTouched(orderObj.id);
+    }
 
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
 
-    // Đồng bộ Supabase Cloud
-    if (typeof syncOrderToCloud === 'function') {
-        syncOrderToCloud(orderObj);
-    }
-    if (typeof syncInventoryToCloud === 'function') {
-        syncInventoryToCloud(khoHienTai);
-    }
+    // Đồng bộ Supabase Cloud (đẩy đơn trước rồi mới đẩy kho để tránh Realtime kho chạy đè trước khi đơn lên Cloud)
+    (async () => {
+        if (typeof syncOrderToCloud === 'function') {
+            await syncOrderToCloud(orderObj);
+        }
+        if (typeof syncInventoryToCloud === 'function') {
+            await syncInventoryToCloud(khoHienTai);
+        }
+    })();
 
     showToast(`Đã thanh toán (${paymentMethod})!`);
 
@@ -1001,7 +1016,17 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
 });
 
 function renderInventory() {
-    const report = JSON.parse(localStorage.getItem('POS_BAOCAO'));
+    const report = JSON.parse(localStorage.getItem('POS_BAOCAO')) || {
+        tongThu: 0,
+        tongLy: 0,
+        tongChi: 0,
+        tongTienMat: 0,
+        tongChuyenKhoan: 0,
+        tongNo: 0,
+        chiTietBan: {},
+        orders: [],
+        migratedGross: true
+    };
 
     // Chi tiết phương thức thanh toán
     let cashTotal = report.tongTienMat || 0;
@@ -1012,19 +1037,22 @@ function renderInventory() {
     if (cashTotal === 0 && transferTotal === 0 && debtTotal === 0 && report.orders) {
         report.orders.forEach(o => {
             if (!o.isExpense) {
-                if (o.paymentMethod === 'Chuyển khoản') transferTotal += o.total;
-                else if (o.paymentMethod === 'Nợ') debtTotal += o.total;
-                else cashTotal += o.total;
+                if (o.paymentMethod === 'Chuyển khoản') transferTotal += (Number(o.total) || 0);
+                else if (o.paymentMethod === 'Nợ') debtTotal += (Number(o.total) || 0);
+                else cashTotal += (Number(o.total) || 0);
             }
         });
     }
 
     // Tổng Thực Nhận = Tổng Thu đã thanh toán (không tính Ghi nợ chưa thu) - Tiền Chi
-    const netTotal = (report.tongThu - debtTotal) - (report.tongChi || 0);
+    const tongThuVal = Number(report.tongThu) || 0;
+    const tongChiVal = Number(report.tongChi) || 0;
+    const tongLyVal = Number(report.tongLy) || 0;
+    const netTotal = (tongThuVal - debtTotal) - tongChiVal;
     document.getElementById('total-net').textContent = `${netTotal.toLocaleString('vi-VN')}đ`;
-    document.getElementById('total-revenue').textContent = `${report.tongThu.toLocaleString('vi-VN')}đ`;
-    document.getElementById('total-expense').textContent = `${(report.tongChi || 0).toLocaleString('vi-VN')}đ`;
-    document.getElementById('total-cups').textContent = report.tongLy;
+    document.getElementById('total-revenue').textContent = `${tongThuVal.toLocaleString('vi-VN')}đ`;
+    document.getElementById('total-expense').textContent = `${tongChiVal.toLocaleString('vi-VN')}đ`;
+    document.getElementById('total-cups').textContent = tongLyVal;
 
     const cashEl = document.getElementById('total-cash');
     if (cashEl) cashEl.textContent = `${cashTotal.toLocaleString('vi-VN')}đ`;
@@ -1112,14 +1140,16 @@ function renderInventory() {
                     if (method === 'Chuyển khoản') methodClass = 'pay-transfer';
                     else if (method === 'Nợ') methodClass = 'pay-debt';
 
-                    const itemSummary = order.items.map(i => {
-                        let s = `${i.qty}x ${i.item.name}`;
+                    const itemsList = Array.isArray(order.items) ? order.items : [];
+                    const itemSummary = itemsList.map(i => {
+                        const itemName = (i.item && i.item.name) ? i.item.name : (i.name || 'Món khác');
+                        let s = `${i.qty || 1}x ${itemName}`;
                         if (i.note && i.note.trim() !== '') s += ` (Ghi chú: ${i.note.trim()})`;
                         return s;
                     }).join(', ');
 
                     const discountBadgeHtml = (order.discountAmount && order.discountAmount > 0)
-                        ? `<span style="font-size:0.75rem;color:var(--danger);background:var(--danger-bg);padding:1px 6px;border-radius:99px;font-weight:600;">Giảm ${order.discountText || (order.discountAmount.toLocaleString('vi-VN') + 'đ')}</span>`
+                        ? `<span style="font-size:0.75rem;color:var(--danger);background:var(--danger-bg);padding:1px 6px;border-radius:99px;font-weight:600;">Giảm ${order.discountText || (Number(order.discountAmount).toLocaleString('vi-VN') + 'đ')}</span>`
                         : '';
 
                     recentOrdersList.innerHTML += `
@@ -1131,7 +1161,7 @@ function renderInventory() {
                                     ${discountBadgeHtml}
                                 </div>
                                 <span style="font-size: 0.9rem;">${escapeHtml(itemSummary)}</span>
-                                <span class="order-total">${order.total.toLocaleString('vi-VN')}đ</span>
+                                <span class="order-total">${(Number(order.total) || 0).toLocaleString('vi-VN')}đ</span>
                             </div>
                             <button class="btn-void" onclick="voidOrder(${order.id})">Hủy</button>
                         </div>
@@ -1261,7 +1291,17 @@ document.getElementById('add-expense-btn').onclick = () => {
         return;
     }
 
-    const report = JSON.parse(localStorage.getItem('POS_BAOCAO'));
+    const report = JSON.parse(localStorage.getItem('POS_BAOCAO')) || {
+        tongThu: 0,
+        tongLy: 0,
+        tongChi: 0,
+        tongTienMat: 0,
+        tongChuyenKhoan: 0,
+        tongNo: 0,
+        chiTietBan: {},
+        orders: [],
+        migratedGross: true
+    };
 
     // Ghi nhận tiền chi (không trừ vào tiền thu nữa)
     report.tongChi = (report.tongChi || 0) + amount;
@@ -1286,6 +1326,9 @@ document.getElementById('add-expense-btn').onclick = () => {
 
     if (typeof addUnsyncedOrderId === 'function') {
         addUnsyncedOrderId(orderObj.id);
+    }
+    if (typeof markOrderLocallyTouched === 'function') {
+        markOrderLocallyTouched(orderObj.id);
     }
 
     localStorage.setItem('POS_BAOCAO', JSON.stringify(report));
